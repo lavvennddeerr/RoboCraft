@@ -1,8 +1,8 @@
-"""Manual test: Twilio trial voice call that speaks a custom message."""
+
+"""Manual test: Twilio trial Voice Text-to-Speech template."""
 
 import os
 import sys
-from html import escape
 
 from dotenv import load_dotenv
 from twilio.base.exceptions import TwilioRestException
@@ -23,27 +23,14 @@ if missing:
 
 client = Client(
     os.environ["TWILIO_ACCOUNT_SID"],
-    os.environ["TWILIO_AUTH_TOKEN"],
+    os.environ["TWILIO_AUTH_TOKEN"]
 )
-
-message = "Hi Huda, how are you?"
-if not message:
-    sys.exit("hudhud not valid")
-
-# Escape special characters so the message is safe to include in TwiML.
-safe_message = escape(message)
-
-twiml = f"""
-<Response>
-    <Say language="ar-XA" voice="Google.ar-XA-Standard-A">{safe_message}</Say>
-</Response>
-"""
 
 try:
     call = client.calls.create(
         to=os.environ["TEST_PHONE_NUMBER"],
         from_=os.environ["TWILIO_FROM_NUMBER"],
-        twiml=twiml,
+        url="https://webhooks.twilio.com/v1/Voice/Template/voice_text_to_speech"
     )
 
     print(f"Call requested. Status: {call.status}")
