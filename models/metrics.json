@@ -1,151 +1,166 @@
 {
   "dataset": "PPG-DaLiA (CC BY 4.0), doi:10.24432/C53890",
-  "evaluation": "leave one participant out; mean absolute error in BPM",
-  "average": {
-    "peak_only": 16.391885374144472,
-    "ppg_only": 9.427430477141446,
-    "ppg_motion": 8.56150160258457
+  "evaluation": "mean absolute error in BPM; choice of preparation uses S1-S14 only",
+  "preparations_average_error": {
+    "baseline": 8.864774875752245,
+    "clean": 8.856329411374533,
+    "bal_act": 8.96788122351195,
+    "bal_bpm": 10.426621050566963,
+    "clean_bal_bpm": 10.429522343526372
+  },
+  "chosen_preparation": "baseline",
+  "min_gain_rule": 0.1,
+  "windows_dropped_for_missing_values": {
+    "S1": 0,
+    "S2": 0,
+    "S3": 0,
+    "S4": 0,
+    "S5": 0,
+    "S6": 0,
+    "S7": 0,
+    "S8": 0,
+    "S9": 0,
+    "S10": 0,
+    "S11": 0,
+    "S12": 0,
+    "S13": 0,
+    "S14": 0,
+    "S15": 0
   },
   "per_subject": {
     "S1": {
       "windows": 4603,
       "peak_only": 11.260686236495587,
-      "ppg_only": 9.447950905585584,
-      "ppg_motion": 8.324502196277036
+      "ppg_only": 9.71448303323879,
+      "ppg_motion": 8.763599232764786
     },
     "S2": {
       "windows": 4099,
       "peak_only": 13.303550329096563,
-      "ppg_only": 7.326217856934847,
-      "ppg_motion": 6.181418670878916
+      "ppg_only": 7.457570836207652,
+      "ppg_motion": 6.24150279939043
     },
     "S3": {
       "windows": 4367,
       "peak_only": 15.59622978199233,
-      "ppg_only": 5.059723684791359,
-      "ppg_motion": 4.814008584268596
+      "ppg_only": 5.008835717493522,
+      "ppg_motion": 4.745590830117717
     },
     "S4": {
       "windows": 4572,
       "peak_only": 18.629828178040963,
-      "ppg_only": 7.748858018818184,
-      "ppg_motion": 7.025434230992773
+      "ppg_only": 7.737855190370015,
+      "ppg_motion": 6.967596560204474
     },
     "S5": {
       "windows": 4649,
       "peak_only": 37.883321448207674,
-      "ppg_only": 24.28568204945837,
-      "ppg_motion": 25.68528452914479
+      "ppg_only": 24.027661944662608,
+      "ppg_motion": 25.88767967716241
     },
     "S6": {
       "windows": 2622,
       "peak_only": 22.469017481536138,
-      "ppg_only": 11.84137264913071,
-      "ppg_motion": 10.579271559071532
+      "ppg_only": 11.748895131123929,
+      "ppg_motion": 10.290364184700653
     },
     "S7": {
       "windows": 4668,
       "peak_only": 8.15504836788491,
-      "ppg_only": 4.152767185163624,
-      "ppg_motion": 3.7703181469166354
+      "ppg_only": 4.17394095819095,
+      "ppg_motion": 3.716854556111418
     },
     "S8": {
       "windows": 4037,
       "peak_only": 14.853670602757267,
-      "ppg_only": 12.827678429268087,
-      "ppg_motion": 11.317145121873713
+      "ppg_only": 13.103250801988068,
+      "ppg_motion": 11.574223718074512
     },
     "S9": {
       "windows": 4277,
       "peak_only": 22.29122999104581,
-      "ppg_only": 12.26105858743756,
-      "ppg_motion": 8.556581882328125
+      "ppg_only": 12.346788988920268,
+      "ppg_motion": 8.660843152725874
     },
     "S10": {
       "windows": 5321,
       "peak_only": 13.026241821622238,
-      "ppg_only": 6.450697781369318,
-      "ppg_motion": 5.073727612453639
+      "ppg_only": 6.4600008864831935,
+      "ppg_motion": 5.150389504842784
     },
     "S11": {
       "windows": 4521,
       "peak_only": 23.64555855971952,
-      "ppg_only": 11.617450271990979,
-      "ppg_motion": 9.825787732533442
+      "ppg_only": 11.504759859827423,
+      "ppg_motion": 9.782630992284416
     },
     "S12": {
       "windows": 3954,
       "peak_only": 11.57792225020511,
-      "ppg_only": 11.078494864185098,
-      "ppg_motion": 12.194310781674305
+      "ppg_only": 11.680173318193505,
+      "ppg_motion": 12.653218703406617
     },
     "S13": {
       "windows": 4565,
       "peak_only": 8.952257553861518,
-      "ppg_only": 4.885640223078773,
-      "ppg_motion": 4.603739634613192
+      "ppg_only": 4.849773390710262,
+      "ppg_motion": 4.592898397152767
     },
     "S14": {
       "windows": 4476,
       "peak_only": 12.09670949288253,
-      "ppg_only": 5.477376982148776,
-      "ppg_motion": 5.046548128081224
-    },
-    "S15": {
-      "windows": 3966,
-      "peak_only": 12.137008516818886,
-      "ppg_only": 6.950487667760425,
-      "ppg_motion": 5.424445227660665
+      "ppg_only": 5.514107942973685,
+      "ppg_motion": 5.0794559515925854
     }
   },
   "per_activity": {
     "0": {
-      "windows": 17515,
-      "ppg_only": 10.595992032380764,
-      "ppg_motion": 10.062896409607534
+      "windows": 16489,
+      "ppg_only": 10.769729251135622,
+      "ppg_motion": 10.399032407650113
     },
     "1": {
-      "windows": 4569,
-      "ppg_only": 6.68632058285914,
-      "ppg_motion": 4.054379424596103
+      "windows": 4263,
+      "ppg_only": 7.205756231657356,
+      "ppg_motion": 4.216883349198111
     },
     "2": {
-      "windows": 3239,
-      "ppg_only": 21.175291708353747,
-      "ppg_motion": 18.30410340695516
+      "windows": 3030,
+      "ppg_only": 21.060122197283693,
+      "ppg_motion": 18.470953637041955
     },
     "3": {
-      "windows": 2310,
-      "ppg_only": 13.070532492831461,
-      "ppg_motion": 13.526463224983132
+      "windows": 2133,
+      "ppg_only": 13.726314618861474,
+      "ppg_motion": 14.407910225288775
     },
     "4": {
-      "windows": 3473,
-      "ppg_only": 13.709367616446967,
-      "ppg_motion": 11.2564186789156
+      "windows": 3270,
+      "ppg_only": 13.81349580200337,
+      "ppg_motion": 11.464522271415062
     },
     "5": {
-      "windows": 6843,
-      "ppg_only": 6.658626914875852,
-      "ppg_motion": 6.701212889662003
+      "windows": 6450,
+      "ppg_only": 6.729899090169399,
+      "ppg_motion": 6.79542227091909
     },
     "6": {
-      "windows": 13554,
-      "ppg_only": 6.580811694051132,
-      "ppg_motion": 6.394003795252702
+      "windows": 12833,
+      "ppg_only": 6.785152942952285,
+      "ppg_motion": 6.609377376831963
     },
     "7": {
-      "windows": 4697,
-      "ppg_only": 12.400461212590908,
-      "ppg_motion": 10.7978691689081
+      "windows": 4368,
+      "ppg_only": 13.052574877837266,
+      "ppg_motion": 11.633320574005639
     },
     "8": {
-      "windows": 8497,
-      "ppg_only": 5.661414062397255,
-      "ppg_motion": 4.818697474738709
+      "windows": 7895,
+      "ppg_only": 5.7718759504568915,
+      "ppg_motion": 4.9679467098988175
     }
   },
-  "saved_model": {
+  "final_model": {
     "trained_on": [
       "S1",
       "S2",
@@ -162,7 +177,31 @@
       "S13",
       "S14"
     ],
+    "training_windows_seen": {
+      "mae": 7.100735824501983,
+      "within_5": 62.8608124351649,
+      "within_10": 77.98488416130148
+    },
+    "unseen_S1_to_S14_average": {
+      "mae": 8.864774875752245,
+      "within_5": 56.95146379344804,
+      "within_10": 72.47722622789131
+    },
     "held_out": "S15",
-    "held_out_error": 5.424445227660665
+    "held_out_ppg_motion": {
+      "mae": 5.424445227660665,
+      "within_5": 65.98587997982854,
+      "within_10": 83.18204740292487
+    },
+    "held_out_ppg_only": {
+      "mae": 6.950487667760425,
+      "within_5": 61.3464447806354,
+      "within_10": 75.6933938477055
+    },
+    "held_out_peak_only": {
+      "mae": 12.137008516818886,
+      "within_5": 60.66565809379728,
+      "within_10": 66.61623802319717
+    }
   }
 }
