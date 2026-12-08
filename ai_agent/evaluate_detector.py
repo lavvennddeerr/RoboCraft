@@ -4,10 +4,11 @@ Run from the project folder (train the heart-rate model first):
     python -m ai_agent.evaluate_detector "path/to/PPG_FieldStudy"
 
 What this can and cannot show
-- PPG-DaLiA people did ordinary activities. Nobody had an emergency. So every alert below is a
-  false alarm, and a lower number is better.
-- It CANNOT show that the detector catches a real emergency. There is no real emergency data.
-  That part is only tested with generated signals (python -m ai_agent.detector).
+- PPG-DaLiA people did ordinary activities. Nobody had an emergency. So every alert in sections
+  1-4 and 6 is a false alarm, and a lower number is better.
+- It CANNOT show that the detector catches a real emergency, because there is no real emergency
+  data. Section 5 is a SIMULATION: the real movement and signal clarity from the recordings, with
+  the pulse replaced by a fast one. It shows how much delay the checks add, nothing more.
 
 How the numbers are produced
 - Heart-rate estimates for S1-S14 come from a model that never saw that participant.
@@ -15,12 +16,15 @@ How the numbers are produced
   setting after looking at it.
 - The detector gets the same inputs as live use: pulse estimate, movement, signal clarity.
   The dataset's ECG reference and activity labels are used only to explain the results.
+- The clarity limit is chosen by a rule written BEFORE the resting-window numbers were seen:
+  the strictest limit that still rejects at most MAX_REJECTED_AT_REST of the resting windows.
 """
 
 from __future__ import annotations
 
 import sys
 import zipfile
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -44,13 +48,30 @@ ACTIVITY_NAMES = {
     0: "transient", 1: "sitting", 2: "stairs", 3: "table soccer", 4: "cycling",
     5: "driving", 6: "lunch break", 7: "walking", 8: "working",
 }
-CLARITY_STEPS = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]
+CLARITY_STEPS = [0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40]
 PERSIST_STEPS = [0, 10, 30, 60, 120, 300]
+# Fixed before seeing the numbers: losing more than 1 resting window in 5 would mean asking the
+# wearer to re-measure too often, and would slow down alerts.
+MAX_REJECTED_AT_REST = 0.20
+INJECTED_BPM = 150.0  # pulse used in the simulated emergency
+INJECTED_MINUTES = 5
+STILL_SECONDS = 30  # an episode starts only where the wrist was already still this long
 DEFAULT = DetectorConfig()
+FIRST_GUESS_LIMIT = 0.30  # the placeholder used before real data was checked
 
 
 def activity_name(number: int) -> str:
     return f"{number} {ACTIVITY_NAMES.get(number, '?')}"
+
+
+def choose_limit(rejected_share: dict[float, float]) -> float:
+    """Strictest clarity limit whose share of rejected resting windows is within the budget."""
+    allowed = [limit for limit, share in rejected_share.items() if share <= MAX_REJECTED_AT_REST]
+    return max(allowed) if allowed else 0.0
+
+
+def with_limit(config: DetectorConfig, clarity: float) -> DetectorConfig:
+    return replace(config, limits=replace(config.limits, min_concentration=clarity))
 
 
 def out_of_fold(tables, development, preparation, cache_file: Path) -> dict[str, np.ndarray]:
@@ -97,11 +118,29 @@ def replay(X: np.ndarray, estimates: np.ndarray, config: DetectorConfig) -> list
     return alerts
 
 
-def variant_table(title, configs, tables, estimates, subjects) -> dict[str, dict[str, list[int]]]:
+def injected_delays(tables, estimates, config: DetectorConfig, subjects) -> list[float | None]:
+    """SIMULATED emergencies. Start one every 30 s wherever the wrist has been still for
+    STILL_SECONDS. For INJECTED_MINUTES the real movement and clarity are kept, but the pulse is
+    replaced by INJECTED_BPM. Returns seconds until the alert, or None if there was none."""
+    horizon = INJECTED_MINUTES * 60 // SHIFT_SECONDS
+    still = STILL_SECONDS // SHIFT_SECONDS
+    delays: list[float | None] = []
+    for subject in subjects:
+        X = tables[subject][0]
+        at_rest = X[:, MOVEMENT_INDEX] < config.limits.rest_movement_g
+        for start in range(0, len(X) - horizon, still):
+            if not at_rest[start : start + still].all():
+                continue
+            fast = np.full(horizon, INJECTED_BPM)
+            alerts = replay(X[start : start + horizon], fast, config)
+            delays.append(alerts[0] * SHIFT_SECONDS if alerts else None)
+    return delays
+
+
+def variant_table(title, configs, tables, estimates, subjects) -> None:
     hours = sum(len(tables[s][1]) for s in subjects) * SHIFT_SECONDS / 3600
     print(f"\n{title}  ({len(subjects)} people, {hours:.1f} hours)")
     print(f"{'':44}{'alerts':>8}{'per hour':>10}{'people with 1+':>16}")
-    found: dict[str, dict[str, list[int]]] = {}
     for label, config in configs:
         per_subject = {s: replay(tables[s][0], estimates[s], config) for s in subjects}
         total = sum(len(a) for a in per_subject.values())
@@ -110,8 +149,6 @@ def variant_table(title, configs, tables, estimates, subjects) -> dict[str, dict
             f"{label:44}{total:>8}{total / hours:>10.2f}"
             f"{str(affected) + '/' + str(len(subjects)):>16}"
         )
-        found[label] = per_subject
-    return found
 
 
 def main() -> None:
@@ -137,66 +174,103 @@ def main() -> None:
     error = np.abs(e_dev - y_dev)
     movement = X_dev[:, MOVEMENT_INDEX]
     clarity = X_dev[:, CONCENTRATION_INDEX]
-    limits = QualityLimits()
+    start_limit = FIRST_GUESS_LIMIT
+    at_rest = movement < DEFAULT.limits.rest_movement_g
 
-    print(f"\n== 1. Is the signal-clarity check sensible? (S1-S14, unseen people) ==")
-    print(f"Pulse error with no check at all: average {error.mean():.2f} BPM, "
+    print("\n== 1. Is the signal-clarity check sensible? (S1-S14, unseen people) ==")
+    print(f"All windows, no check: average error {error.mean():.2f} BPM, "
           f"{100 * (error > 10).mean():.1f}% of windows off by more than 10 BPM.")
-    print(f"{'clarity limit':>14}{'rejected':>10}{'error if kept':>15}{'>10 off, kept':>15}"
-          f"{'error if rejected':>19}")
+    print(f"Resting windows only ({100 * at_rest.mean():.0f}% of all; the detector only acts on "
+          f"these), no check: average error {error[at_rest].mean():.2f} BPM, "
+          f"{100 * (error[at_rest] > 10).mean():.1f}% off by more than 10 BPM.")
+    print(f"\n{'clarity limit':>14}{'rejected':>10}{'error if kept':>15}{'>10 off, kept':>15}"
+          f"{'error if rejected':>19}   (resting windows)")
+    rejected_share = {}
     for limit in CLARITY_STEPS:
-        rejected = clarity < limit
-        kept_error = error[~rejected]
+        rejected = at_rest & (clarity < limit)
+        kept = at_rest & ~rejected
+        rejected_share[limit] = float(rejected.sum() / at_rest.sum())
         rejected_text = f"{error[rejected].mean():>19.2f}" if rejected.any() else f"{'-':>19}"
         print(
-            f"{limit:>14.2f}{100 * rejected.mean():>9.1f}%{kept_error.mean():>15.2f}"
-            f"{100 * (kept_error > 10).mean():>14.1f}%{rejected_text}"
+            f"{limit:>14.2f}{100 * rejected_share[limit]:>9.1f}%{error[kept].mean():>15.2f}"
+            f"{100 * (error[kept] > 10).mean():>14.1f}%{rejected_text}"
         )
-    print(f"(the detector's starting limit is {limits.min_concentration:.2f})")
+    chosen = choose_limit(rejected_share)
+    print(f"\nRule (written before the numbers): the strictest limit that rejects at most "
+          f"{100 * MAX_REJECTED_AT_REST:.0f}% of resting windows.")
+    print(f"Chosen clarity limit: {chosen:.2f}   (first guess was {start_limit:.2f})")
+    final = with_limit(DEFAULT, chosen)
+    default_limit = DEFAULT.limits.min_concentration
+    if abs(default_limit - chosen) > 1e-9:
+        print(f"NOTE: signal_quality.py uses {default_limit:.2f} but the rule gives {chosen:.2f}. "
+              "Tell Claude, so the default is updated.")
+    else:
+        print(f"This matches the default in signal_quality.py ({default_limit:.2f}).")
 
     print("\n== 2. What does 'at rest' look like in real data? (S1-S14) ==")
     print(f"{'activity':16}{'windows':>9}{'median movement':>17}{'at rest':>9}"
-          f"{'clear pulse':>13}{'real pulse >120':>17}")
+          f"{'clear >=' + format(start_limit, '.2f'):>14}{'clear >=' + format(chosen, '.2f'):>14}"
+          f"{'real pulse >120':>17}")
     for number in np.unique(a_dev):
         mask = a_dev == number
         print(
             f"{activity_name(int(number)):16}{int(mask.sum()):>9}"
             f"{np.median(movement[mask]):>14.3f} g"
-            f"{100 * (movement[mask] < limits.rest_movement_g).mean():>8.0f}%"
-            f"{100 * (clarity[mask] >= limits.min_concentration).mean():>12.0f}%"
+            f"{100 * at_rest[mask].mean():>8.0f}%"
+            f"{100 * (clarity[mask] >= start_limit).mean():>13.0f}%"
+            f"{100 * (clarity[mask] >= chosen).mean():>13.0f}%"
             f"{100 * (y_dev[mask] > DEFAULT.high_hr_bpm).mean():>16.1f}%"
         )
-    print(f"(at rest = movement below {limits.rest_movement_g:.2f} g; "
+    print(f"(at rest = movement below {DEFAULT.limits.rest_movement_g:.2f} g; "
           f"'real pulse' = ECG reference, used here only to explain)")
 
     no_checks = DetectorConfig(persist_seconds=0, require_rest=False, require_quality=False)
     rest_only = DetectorConfig(persist_seconds=0, require_quality=False)
-    with_quality = DetectorConfig(persist_seconds=0)
-    configs = [
+    layers = [
         ("A  one estimate, no checks", no_checks),
         ("B  + only when the wrist is at rest", rest_only),
-        ("C  + signal-clarity check", with_quality),
-        (f"D  + must last {DEFAULT.persist_seconds:.0f} s (the detector)", DEFAULT),
+        ("C  + signal-clarity check", replace(final, persist_seconds=0)),
+        (f"D  + must last {final.persist_seconds:.0f} s (the detector)", final),
     ]
-    print("\n== 3. False alarms (every alert here is false: nobody had an emergency) ==")
-    variant_table("Adding one protection at a time, S1-S14", configs, tables, estimates, development)
+    print(f"\n== 3. False alarms (every alert here is false: nobody had an emergency) ==")
+    print(f"Detector settings used below: clarity limit {chosen:.2f}")
+    variant_table("Adding one protection at a time, S1-S14", layers, tables, estimates, development)
 
-    sweep = [
-        (f"persist {seconds:>3} s", DetectorConfig(persist_seconds=seconds))
-        for seconds in PERSIST_STEPS
-    ]
-    variant_table("Full detector, changing how long the pulse must stay abnormal, S1-S14",
-                  sweep, tables, estimates, development)
+    variant_table(
+        "Full detector, changing how long the pulse must stay abnormal, S1-S14",
+        [(f"persist {s:>3} s", replace(final, persist_seconds=s)) for s in PERSIST_STEPS],
+        tables, estimates, development,
+    )
     print("A longer wait means fewer false alarms but a later alert for a real emergency.")
 
-    alerts = {s: replay(tables[s][0], estimates[s], DEFAULT) for s in development}
-    print(f"\n== 4. Where do the detector's remaining alerts come from? (S1-S14) ==")
+    hours = len(y_dev) * SHIFT_SECONDS / 3600
+    print(f"\nFull detector (30 s), changing the clarity limit, S1-S14 ({hours:.1f} hours)")
+    print(f"{'clarity limit':>14}{'alerts':>8}{'per hour':>10}{'people with 1+':>16}"
+          f"{'ECG agrees':>12}")
+    for limit in CLARITY_STEPS:
+        config = with_limit(DEFAULT, limit)
+        found = {s: replay(tables[s][0], estimates[s], config) for s in development}
+        total = sum(len(a) for a in found.values())
+        agreed = sum(
+            1 for s, indices in found.items() for i in indices
+            if tables[s][1][i] > config.high_hr_bpm or tables[s][1][i] < config.low_hr_bpm
+        )
+        print(
+            f"{limit:>14.2f}{total:>8}{total / hours:>10.2f}"
+            f"{str(sum(1 for a in found.values() if a)) + '/' + str(len(development)):>16}"
+            f"{agreed:>12}"
+        )
+    print("'ECG agrees' = the pulse really was outside the range (a healthy person, e.g. cycling).\n"
+          "Alerts without it were caused by a wrong pulse estimate.")
+
+    alerts = {s: replay(tables[s][0], estimates[s], final) for s in development}
+    print("\n== 4. Where do the detector's remaining alerts come from? (S1-S14) ==")
     rows: dict[int, list[int]] = {}
     for subject, indices in alerts.items():
         for index in indices:
             activity = int(tables[subject][2][index])
             reference = tables[subject][1][index]
-            agrees = reference > DEFAULT.high_hr_bpm or reference < DEFAULT.low_hr_bpm
+            agrees = reference > final.high_hr_bpm or reference < final.low_hr_bpm
             rows.setdefault(activity, [0, 0])
             rows[activity][0] += 1
             rows[activity][1] += int(agrees)
@@ -204,16 +278,35 @@ def main() -> None:
         print(f"{'activity':16}{'alerts':>8}{'ECG also outside range':>26}")
         for activity, (count, agreed) in sorted(rows.items(), key=lambda item: -item[1][0]):
             print(f"{activity_name(activity):16}{count:>8}{agreed:>26}")
-        print("'ECG also outside range' = the pulse really was fast/slow, so the estimate was right\n"
-              "but the person was healthy (for example cycling). The rest are estimate errors.")
     else:
         print("no alerts")
 
-    print(f"\n== 5. {HOLD_OUT}, never used for any choice (report these, do not tune on them) ==")
-    estimates[HOLD_OUT] = estimator.model.predict(tables[HOLD_OUT][0])
-    variant_table(f"Adding one protection at a time, {HOLD_OUT}", configs, tables, estimates, [HOLD_OUT])
+    print("\n== 5. SIMULATED emergency: how much delay do the checks add? (S1-S14) ==")
+    print(f"Real movement and clarity from the recordings, pulse replaced by {INJECTED_BPM:.0f} BPM "
+          f"for {INJECTED_MINUTES} min,\nstarting wherever the wrist was already still for "
+          f"{STILL_SECONDS} s. The pulse estimator is NOT tested here.")
+    print(f"{'clarity limit':>14}{'episodes':>10}{'alert <=60 s':>14}{'<=120 s':>9}"
+          f"{'<=300 s':>9}{'median delay':>14}")
+    for limit in sorted({start_limit, chosen}):
+        delays = injected_delays(tables, estimates, with_limit(DEFAULT, limit), development)
+        found = np.array([d for d in delays if d is not None])
 
-    print("\nNot measured: whether a real emergency is caught. Only generated signals test that.")
+        def share(seconds: float) -> str:
+            return f"{100 * (found <= seconds).sum() / len(delays):.0f}%" if delays else "-"
+
+        median = f"{np.median(found):.0f} s" if len(found) else "-"
+        print(f"{limit:>14.2f}{len(delays):>10}{share(60):>14}{share(120):>9}{share(300):>9}{median:>14}")
+
+    print(f"\n== 6. {HOLD_OUT}, never used for any choice (report these, do not tune on them) ==")
+    estimates[HOLD_OUT] = estimator.model.predict(tables[HOLD_OUT][0])
+    variant_table(
+        f"Adding one protection at a time, {HOLD_OUT}",
+        layers + [(f"D' same, but clarity limit {start_limit:.2f}", with_limit(DEFAULT, start_limit))],
+        tables, estimates, [HOLD_OUT],
+    )
+
+    print("\nNot measured: whether a real emergency is caught. Only the simulation in section 5\n"
+          "and generated signals (python -m ai_agent.detector) test that.")
 
 
 if __name__ == "__main__":

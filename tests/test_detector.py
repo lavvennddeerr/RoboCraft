@@ -90,8 +90,33 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(lost[0], 60)
         self.assertNotIn("alert", statuses(results))
 
-    def test_clear_reading_ends_signal_lost(self):
-        results = run(EmergencyDetector(), [(100, NO_PULSE), (4, REST)])
+    def test_a_few_clear_looking_windows_do_not_end_signal_lost(self):
+        # Noise can look like a pulse for a moment: 1 readable window in every 20.
+        parts = []
+        for _ in range(8):
+            parts += [(38, NO_PULSE), (2, REST)]
+        results = run(EmergencyDetector(), parts)
+        statuses_after_a_minute = {d.status for t, d in results if t >= 70}
+        self.assertEqual(statuses_after_a_minute, {"signal_lost"})
+
+    def test_steady_clear_signal_ends_signal_lost(self):
+        results = run(EmergencyDetector(), [(100, NO_PULSE), (24, REST)])
+        self.assertEqual(results[-1][1].status, "normal")
+        # still lost during the first seconds of clear signal, normal after 20 s of it
+        self.assertEqual(results[100 // 2][1].status, "signal_lost")
+
+    def test_earlier_unreadable_stretch_does_not_delay_an_alert(self):
+        results = run(EmergencyDetector(), [(100, NO_PULSE), (60, HIGH_AT_REST)])
+        alerts = [t for t, d in results if d.status == "alert"]
+        self.assertEqual(alerts, [100 + 30])
+
+    def test_alert_is_not_hidden_by_signal_lost_label(self):
+        # unreadable minute, then clear but abnormal windows with one unreadable window in between
+        parts = [(80, NO_PULSE), (14, HIGH_AT_REST), (2, NO_PULSE), (30, HIGH_AT_REST)]
+        self.assertIn("alert", statuses(run(EmergencyDetector(), parts)))
+
+    def test_clear_blip_in_a_short_unreadable_stretch_is_normal(self):
+        results = run(EmergencyDetector(), [(20, NO_PULSE), (2, REST)])
         self.assertEqual(results[-1][1].status, "normal")
 
     def test_short_unreadable_gap_keeps_the_timer(self):

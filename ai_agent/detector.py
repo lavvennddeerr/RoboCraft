@@ -96,6 +96,7 @@ class EmergencyDetector:
         self._since: datetime | None = None  # start of the current abnormal stretch
         self._last_abnormal: datetime | None = None
         self._unreadable_since: datetime | None = None
+        self._readable_since: datetime | None = None
         self._open = False
         self._quiet_until: datetime | None = None
         self._last_time: datetime | None = None
@@ -107,7 +108,7 @@ class EmergencyDetector:
         """
         now = now or self._last_time
         self._open = False
-        self._since = self._last_abnormal = self._unreadable_since = None
+        self._since = self._last_abnormal = self._unreadable_since = self._readable_since = None
         self._quiet_until = (
             now + timedelta(seconds=self.config.cooldown_seconds) if now else None
         )
@@ -128,9 +129,30 @@ class EmergencyDetector:
             quality = replace(quality, reliable=False, reason="invalid_values")
 
         if not quality.reliable:
+            self._readable_since = None
             return self._unreadable(reading.time, quality.reason, hr)
-        self._unreadable_since = None
+        lost_label = False
+        if self._unreadable_since is not None:
+            # Noise can look like a pulse for a moment, so a few readable windows do not end an
+            # unreadable stretch. It ends after gap_seconds of continuous readable windows.
+            # This only affects the "signal_lost" label. Readable windows are still judged below,
+            # so an alert is never delayed or hidden by an earlier unreadable stretch.
+            if self._readable_since is None:
+                self._readable_since = reading.time
+            readable = (reading.time - self._readable_since).total_seconds()
+            if readable >= self.config.gap_seconds:
+                self._unreadable_since = self._readable_since = None
+            elif (reading.time - self._unreadable_since).total_seconds() >= self.config.signal_lost_seconds:
+                lost_label = True
 
+        decision = self._judge(reading, quality)
+        if lost_label and decision.status == "normal":
+            return self._decision("signal_lost", "no_clear_pulse", hr)
+        return decision
+
+    def _judge(self, reading: Reading, quality) -> Decision:
+        """Decide for a window whose signal is clear enough to use."""
+        hr = reading.hr_bpm
         outside = hr > self.config.high_hr_bpm or hr < self.config.low_hr_bpm
         if not outside:
             self._since = self._last_abnormal = None

@@ -5,11 +5,16 @@ Both numbers come from data_processing.features, so training, evaluation and liv
 - ppg_concentration: share of the pulse-signal power close to its strongest frequency.
   A clean pulse puts much of the power in one narrow peak. Noise spreads it out.
 
-The limits below are STARTING VALUES, not proven ones:
-- min_concentration 0.30: on generated windows, a clean pulse scores about 0.5 and pure noise
-  never scored above 0.26 (500 tries). Real wrist data is messier, so ai_agent.evaluate_detector
-  prints how many real windows this rejects and how the error differs. Check it before trusting it.
-- rest_movement_g 0.10: also a starting value. The same script prints movement per activity.
+Where the limits come from
+- min_concentration 0.20: chosen on real recordings (PPG-DaLiA S1-S14, unseen people) by a rule
+  written before the numbers: the strictest limit that rejects at most 20% of the resting
+  windows. At 0.20 it rejects 19.9% of them, and the average pulse error of the windows kept falls
+  from 5.1 to 3.9 BPM. The first guess, 0.30, was set on generated signals and rejected 44% of
+  resting windows, which delayed alerts in the simulation. Run ai_agent.evaluate_detector to
+  see the table again. Generated pure noise passes this limit about 5% of the time, which the
+  detector allows for (see signal_lost in detector.py).
+- rest_movement_g 0.10: a starting value, but real data agrees: sitting 98% and working 92% of
+  windows are below it, walking 2%, stairs 0%, cycling 6%.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ CONCENTRATION_INDEX = FEATURE_NAMES.index("ppg_concentration")
 
 @dataclass(frozen=True)
 class QualityLimits:
-    min_concentration: float = 0.30
+    min_concentration: float = 0.20
     rest_movement_g: float = 0.10
 
     def __post_init__(self) -> None:

@@ -3,7 +3,14 @@ import unittest
 import numpy as np
 
 from ai_agent.detector import DetectorConfig
-from ai_agent.evaluate_detector import activity_name, replay
+from ai_agent.evaluate_detector import (
+    MAX_REJECTED_AT_REST,
+    activity_name,
+    choose_limit,
+    injected_delays,
+    replay,
+    with_limit,
+)
 from data_processing.features import FEATURE_NAMES
 from data_processing.signal_quality import CONCENTRATION_INDEX, MOVEMENT_INDEX
 
@@ -43,9 +50,48 @@ class ReplayTests(unittest.TestCase):
         estimates = np.full(300, 150.0)
         self.assertEqual(replay(noisy, estimates, DetectorConfig()), [])
 
+    def test_with_limit_changes_only_the_clarity_limit(self):
+        config = with_limit(DetectorConfig(), 0.15)
+        self.assertEqual(config.limits.min_concentration, 0.15)
+        self.assertEqual(config.limits.rest_movement_g, DetectorConfig().limits.rest_movement_g)
+        self.assertEqual(config.persist_seconds, DetectorConfig().persist_seconds)
+
     def test_activity_names(self):
         self.assertEqual(activity_name(1), "1 sitting")
         self.assertEqual(activity_name(99), "99 ?")
+
+
+class ChooseLimitTests(unittest.TestCase):
+    def test_picks_the_strictest_limit_inside_the_budget(self):
+        shares = {0.0: 0.0, 0.1: 0.05, 0.2: MAX_REJECTED_AT_REST, 0.3: 0.6}
+        self.assertEqual(choose_limit(shares), 0.2)
+
+    def test_falls_back_to_no_check_when_nothing_fits(self):
+        self.assertEqual(choose_limit({0.0: 0.5, 0.1: 0.9}), 0.0)
+
+
+class InjectedDelayTests(unittest.TestCase):
+    def tables(self, **kwargs):
+        X = table(600, **kwargs)  # 1200 s of recording
+        return {"S1": (X, np.zeros(600), np.zeros(600, dtype=int))}
+
+    def test_clear_resting_signal_is_alerted_after_30_s(self):
+        delays = injected_delays(self.tables(), {"S1": np.zeros(600)}, DetectorConfig(), ["S1"])
+        self.assertGreater(len(delays), 5)
+        self.assertEqual(set(delays), {30})
+
+    def test_unreadable_signal_never_alerts(self):
+        delays = injected_delays(
+            self.tables(clarity=0.05), {"S1": np.zeros(600)}, DetectorConfig(), ["S1"]
+        )
+        self.assertGreater(len(delays), 5)
+        self.assertEqual(set(delays), {None})
+
+    def test_moving_wrist_gives_no_episodes(self):
+        delays = injected_delays(
+            self.tables(movement=0.4), {"S1": np.zeros(600)}, DetectorConfig(), ["S1"]
+        )
+        self.assertEqual(delays, [])
 
 
 if __name__ == "__main__":
