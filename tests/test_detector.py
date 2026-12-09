@@ -213,6 +213,46 @@ class ReadingFromWindowTests(unittest.TestCase):
         reading = reading_from_window(make_window(0, 0.01), StubEstimator(99.0))
         self.assertLess(reading.concentration, 0.3)
 
+class CustomizedPatientProfileTests(unittest.TestCase):
+    def test_custom_higher_rest_ceiling_treats_higher_resting_pulse_as_normal(self):
+        from ai_agent.models import PatientProfile
+
+        # Example patient whose resting safe range is 50..155 BPM.
+        profile = PatientProfile(label="cardiac_patient_a", rest_min_bpm=50.0, rest_max_bpm=155.0)
+        detector = EmergencyDetector(profile=profile)
+        results = run(detector, [(60, HIGH_AT_REST)])  # 150 BPM at rest
+        self.assertEqual(set(statuses(results)), {"normal"})
+
+    def test_custom_profile_still_alerts_when_exceeding_patient_ceiling(self):
+        from ai_agent.models import PatientProfile
+
+        profile = PatientProfile(label="cardiac_patient_a", rest_min_bpm=50.0, rest_max_bpm=135.0)
+        detector = EmergencyDetector(profile=profile)
+        results = run(detector, [(60, HIGH_AT_REST)])  # 150 BPM > 135 BPM
+        alerts = [t for t, d in results if d.status == "alert"]
+        self.assertEqual(alerts, [30])
+
+    def test_custom_profile_persist_seconds_overrides_config(self):
+        from ai_agent.models import PatientProfile
+
+        profile = PatientProfile(
+            label="sensitive_patient",
+            rest_min_bpm=45.0,
+            rest_max_bpm=120.0,
+            persist_seconds=10.0,
+        )
+        detector = EmergencyDetector(profile=profile)
+        results = run(detector, [(30, HIGH_AT_REST)])
+        alerts = [t for t, d in results if d.status == "alert"]
+        self.assertEqual(alerts, [10])
+
+    def test_invalid_patient_profile_is_rejected(self):
+        from ai_agent.models import PatientProfile
+
+        with self.assertRaises(ValueError):
+            PatientProfile(rest_min_bpm=130.0, rest_max_bpm=120.0)
+        with self.assertRaises(ValueError):
+            PatientProfile(rest_min_bpm=-5.0, rest_max_bpm=120.0)
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main()            

@@ -21,7 +21,7 @@ How the numbers are produced
 """
 
 from __future__ import annotations
-
+from ai_agent.models import PatientProfile
 import sys
 import zipfile
 from dataclasses import replace
@@ -100,10 +100,15 @@ def out_of_fold(tables, development, preparation, cache_file: Path) -> dict[str,
     return estimates
 
 
-def replay(X: np.ndarray, estimates: np.ndarray, config: DetectorConfig) -> list[int]:
+def replay(
+    X: np.ndarray,
+    estimates: np.ndarray,
+    config: DetectorConfig,
+    profile: PatientProfile | None = None,
+) -> list[int]:
     """Window numbers where the detector alerts. Each alert is dismissed at once, like a user
     saying "I'm fine", so the detector goes quiet for its cool-down and can alert again later."""
-    detector = EmergencyDetector(config)
+    detector = EmergencyDetector(config, profile=profile)
     alerts = []
     for index in range(len(estimates)):
         reading = Reading(
@@ -118,7 +123,13 @@ def replay(X: np.ndarray, estimates: np.ndarray, config: DetectorConfig) -> list
     return alerts
 
 
-def injected_delays(tables, estimates, config: DetectorConfig, subjects) -> list[float | None]:
+def injected_delays(
+    tables,
+    estimates,
+    config: DetectorConfig,
+    subjects,
+    profile: PatientProfile | None = None,
+) -> list[float | None]:
     """SIMULATED emergencies. Start one every 30 s wherever the wrist has been still for
     STILL_SECONDS. For INJECTED_MINUTES the real movement and clarity are kept, but the pulse is
     replaced by INJECTED_BPM. Returns seconds until the alert, or None if there was none."""
@@ -132,7 +143,7 @@ def injected_delays(tables, estimates, config: DetectorConfig, subjects) -> list
             if not at_rest[start : start + still].all():
                 continue
             fast = np.full(horizon, INJECTED_BPM)
-            alerts = replay(X[start : start + horizon], fast, config)
+            alerts = replay(X[start : start + horizon], fast, config, profile=profile)
             delays.append(alerts[0] * SHIFT_SECONDS if alerts else None)
     return delays
 

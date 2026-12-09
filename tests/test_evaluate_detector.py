@@ -59,7 +59,13 @@ class ReplayTests(unittest.TestCase):
     def test_activity_names(self):
         self.assertEqual(activity_name(1), "1 sitting")
         self.assertEqual(activity_name(99), "99 ?")
+        
+    def test_custom_patient_profile_changes_replay_alerts(self):
+        from ai_agent.models import PatientProfile
 
+        profile = PatientProfile(label="high_baseline", rest_min_bpm=50.0, rest_max_bpm=155.0)
+        # 150 BPM is within this patient's 50..155 BPM resting range, so no alert is raised.
+        self.assertEqual(replay(table(120), np.full(120, 150.0), DetectorConfig(), profile=profile), [])
 
 class ChooseLimitTests(unittest.TestCase):
     def test_picks_the_strictest_limit_inside_the_budget(self):
