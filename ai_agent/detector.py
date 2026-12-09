@@ -2,9 +2,8 @@
 
 One heart-rate estimate is not enough: the estimate can be wrong (movement, loose strap, no
 skin contact), and a high pulse is normal during exercise. So the detector asks four things:
-
 1. Is the signal clear enough to trust?     No  -> "remeasure" (never an alert).
-2. Is the wrist at rest?                    No  -> a fast pulse is expected (exercise).
+2. Is the wrist at rest?                   No  -> a fast pulse is expected (exercise).
 3. Is the pulse outside the safe range?     No  -> "normal".
 4. Has it stayed that way for a while?      No  -> "watching". Yes -> "alert".
 
@@ -15,19 +14,18 @@ This is a prototype rule set, not a clinically validated device. Run
     python -m ai_agent.detector
 to see it work on generated scenarios, and ai_agent.evaluate_detector for real recordings.
 """
-
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
+from ai_agent.models import PatientProfile
 from data_processing.features import features_from_window
 from data_processing.signal_quality import QualityLimits, assess, inputs_from_features
 from shared.sensor_window import SensorWindow
 
 STATUSES = ("normal", "watching", "remeasure", "signal_lost", "alert", "alert_open")
-
 MESSAGES = {
     "normal": "Heart rate looks fine.",
     "watching": "Unusual heart rate at rest. Checking whether it continues.",
@@ -54,6 +52,7 @@ class DetectorConfig:
     require_rest: bool = True
     require_quality: bool = True
     limits: QualityLimits = field(default_factory=QualityLimits)
+    patient_profile: PatientProfile | None = None
 
     def __post_init__(self) -> None:
         if not self.low_hr_bpm < self.high_hr_bpm:
@@ -87,15 +86,32 @@ class Decision:
 
 
 class EmergencyDetector:
-    def __init__(self, config: DetectorConfig = DetectorConfig()) -> None:
+    def __init__(
+        self,
+        config: DetectorConfig = DetectorConfig(),
+        profile: PatientProfile | None = None,
+    ) -> None:
         self.config = config
+        self.profile = profile if profile is not None else config.patient_profile
         self.reset()
+
+    def active_range(self) -> tuple[float, float]:
+        """Return (low_bpm, high_bpm) for the active patient profile or default config."""
+        if self.profile is not None:
+            return (self.profile.rest_min_bpm, self.profile.rest_max_bpm)
+        return (self.config.low_hr_bpm, self.config.high_hr_bpm)
+
+    def active_persist_seconds(self) -> float:
+        if self.profile is not None and self.profile.persist_seconds is not None:
+            return self.profile.persist_seconds
+        return self.config.persist_seconds
 
     def reset(self) -> None:
         """Forget everything (new session)."""
         self._since: datetime | None = None  # start of the current abnormal stretch
         self._last_abnormal: datetime | None = None
         self._unreadable_since: datetime | None = None
+        self._readable_since: datetime | None = None
         self._open = False
         self._quiet_until: datetime | None = None
         self._last_time: datetime | None = None
@@ -107,7 +123,7 @@ class EmergencyDetector:
         """
         now = now or self._last_time
         self._open = False
-        self._since = self._last_abnormal = self._unreadable_since = None
+        self._since = self._last_abnormal = self._unreadable_since = self._readable_since = None
         self._quiet_until = (
             now + timedelta(seconds=self.config.cooldown_seconds) if now else None
         )
@@ -128,17 +144,36 @@ class EmergencyDetector:
             quality = replace(quality, reliable=False, reason="invalid_values")
 
         if not quality.reliable:
+            self._readable_since = None
             return self._unreadable(reading.time, quality.reason, hr)
-        self._unreadable_since = None
 
-        outside = hr > self.config.high_hr_bpm or hr < self.config.low_hr_bpm
+        lost_label = False
+        if self._unreadable_since is not None:
+            if self._readable_since is None:
+                self._readable_since = reading.time
+            readable = (reading.time - self._readable_since).total_seconds()
+            if readable >= self.config.gap_seconds:
+                self._unreadable_since = self._readable_since = None
+            elif (reading.time - self._unreadable_since).total_seconds() >= self.config.signal_lost_seconds:
+                lost_label = True
+
+        decision = self._judge(reading, quality)
+        if lost_label and decision.status == "normal":
+            return self._decision("signal_lost", "no_clear_pulse", hr)
+        return decision
+
+    def _judge(self, reading: Reading, quality) -> Decision:
+        """Decide for a window whose signal is clear enough to use."""
+        hr = reading.hr_bpm
+        low_hr, high_hr = self.active_range()
+        outside = hr > high_hr or hr < low_hr
         if not outside:
             self._since = self._last_abnormal = None
             return self._decision("normal", "within_range", hr)
+
         if self.config.require_rest and not quality.at_rest:
-            # A fast pulse is expected while moving. Do not start or clear the timer: a short
-            # jolt must not hide a real problem, and the gap rule below ends stale timers.
             return self._decision("normal", "moving", hr)
+
         if self._quiet_until is not None and reading.time < self._quiet_until:
             self._since = self._last_abnormal = None
             return self._decision("normal", "snoozed", hr)
@@ -151,8 +186,10 @@ class EmergencyDetector:
         if self._since is None or gap > self.config.gap_seconds:
             self._since = reading.time
         self._last_abnormal = reading.time
+
         seconds = (reading.time - self._since).total_seconds()
-        if seconds >= self.config.persist_seconds:
+        persist_seconds = self.active_persist_seconds()
+        if seconds >= persist_seconds:
             self._open = True
             return self._decision("alert", "persistent_abnormal_hr", hr, seconds)
         return self._decision("watching", "abnormal_hr", hr, seconds)
@@ -181,8 +218,6 @@ def reading_from_window(window: SensorWindow, estimator) -> Reading:
 
 
 # ---- demo on generated windows --------------------------------------------------------------
-
-# Each scenario is a list of (seconds, generated-signal name from data_processing.synthetic).
 DEMO_SCENARIOS = {
     "resting person": [(120, "rest")],
     "exercise (fast pulse, moving)": [(120, "exercise")],

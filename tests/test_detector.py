@@ -90,8 +90,33 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(lost[0], 60)
         self.assertNotIn("alert", statuses(results))
 
-    def test_clear_reading_ends_signal_lost(self):
-        results = run(EmergencyDetector(), [(100, NO_PULSE), (4, REST)])
+    def test_a_few_clear_looking_windows_do_not_end_signal_lost(self):
+        # Noise can look like a pulse for a moment: 1 readable window in every 20.
+        parts = []
+        for _ in range(8):
+            parts += [(38, NO_PULSE), (2, REST)]
+        results = run(EmergencyDetector(), parts)
+        statuses_after_a_minute = {d.status for t, d in results if t >= 70}
+        self.assertEqual(statuses_after_a_minute, {"signal_lost"})
+
+    def test_steady_clear_signal_ends_signal_lost(self):
+        results = run(EmergencyDetector(), [(100, NO_PULSE), (24, REST)])
+        self.assertEqual(results[-1][1].status, "normal")
+        # still lost during the first seconds of clear signal, normal after 20 s of it
+        self.assertEqual(results[100 // 2][1].status, "signal_lost")
+
+    def test_earlier_unreadable_stretch_does_not_delay_an_alert(self):
+        results = run(EmergencyDetector(), [(100, NO_PULSE), (60, HIGH_AT_REST)])
+        alerts = [t for t, d in results if d.status == "alert"]
+        self.assertEqual(alerts, [100 + 30])
+
+    def test_alert_is_not_hidden_by_signal_lost_label(self):
+        # unreadable minute, then clear but abnormal windows with one unreadable window in between
+        parts = [(80, NO_PULSE), (14, HIGH_AT_REST), (2, NO_PULSE), (30, HIGH_AT_REST)]
+        self.assertIn("alert", statuses(run(EmergencyDetector(), parts)))
+
+    def test_clear_blip_in_a_short_unreadable_stretch_is_normal(self):
+        results = run(EmergencyDetector(), [(20, NO_PULSE), (2, REST)])
         self.assertEqual(results[-1][1].status, "normal")
 
     def test_short_unreadable_gap_keeps_the_timer(self):
@@ -188,6 +213,46 @@ class ReadingFromWindowTests(unittest.TestCase):
         reading = reading_from_window(make_window(0, 0.01), StubEstimator(99.0))
         self.assertLess(reading.concentration, 0.3)
 
+class CustomizedPatientProfileTests(unittest.TestCase):
+    def test_custom_higher_rest_ceiling_treats_higher_resting_pulse_as_normal(self):
+        from ai_agent.models import PatientProfile
+
+        # Example patient whose resting safe range is 50..155 BPM.
+        profile = PatientProfile(label="cardiac_patient_a", rest_min_bpm=50.0, rest_max_bpm=155.0)
+        detector = EmergencyDetector(profile=profile)
+        results = run(detector, [(60, HIGH_AT_REST)])  # 150 BPM at rest
+        self.assertEqual(set(statuses(results)), {"normal"})
+
+    def test_custom_profile_still_alerts_when_exceeding_patient_ceiling(self):
+        from ai_agent.models import PatientProfile
+
+        profile = PatientProfile(label="cardiac_patient_a", rest_min_bpm=50.0, rest_max_bpm=135.0)
+        detector = EmergencyDetector(profile=profile)
+        results = run(detector, [(60, HIGH_AT_REST)])  # 150 BPM > 135 BPM
+        alerts = [t for t, d in results if d.status == "alert"]
+        self.assertEqual(alerts, [30])
+
+    def test_custom_profile_persist_seconds_overrides_config(self):
+        from ai_agent.models import PatientProfile
+
+        profile = PatientProfile(
+            label="sensitive_patient",
+            rest_min_bpm=45.0,
+            rest_max_bpm=120.0,
+            persist_seconds=10.0,
+        )
+        detector = EmergencyDetector(profile=profile)
+        results = run(detector, [(30, HIGH_AT_REST)])
+        alerts = [t for t, d in results if d.status == "alert"]
+        self.assertEqual(alerts, [10])
+
+    def test_invalid_patient_profile_is_rejected(self):
+        from ai_agent.models import PatientProfile
+
+        with self.assertRaises(ValueError):
+            PatientProfile(rest_min_bpm=130.0, rest_max_bpm=120.0)
+        with self.assertRaises(ValueError):
+            PatientProfile(rest_min_bpm=-5.0, rest_max_bpm=120.0)
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main()            
