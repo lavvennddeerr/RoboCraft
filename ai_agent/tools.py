@@ -24,7 +24,7 @@ from ai_agent.models import Contact, Hospital, Location, ToolError, haversine_km
 
 OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
 )
 # The Overpass servers ask clients to say who they are.
 USER_AGENT = "RoboCraft-APEX-competition-prototype/1.0 (student project; not for real emergencies)"
