@@ -1,0 +1,113 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Guard AI</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <aside class="sidebar">
+        <h2>♥ Live Guard</h2>
+        <p class="subtitle">AI Monitoring System</p>
+
+        <nav>
+            <a class="active" href="#">Dashboard</a>
+            <a href="#monitoring">Live Monitoring</a>
+            <a href="#emergency">Emergency Alerts</a>
+            <a href="#reports">Reports</a>
+        </nav>
+
+        <div class="sidebar-footer">
+            <span>APEX TEAM</span>
+            <small>Emergency & Crisis Management</small>
+        </div>
+    </aside>
+
+    <main class="main-content">
+
+        <header>
+            <div>
+                <h1>Monitoring Dashboard</h1>
+                <p>Welcome to Live Guard AI Simulator</p>
+            </div>
+            <span class="system-status">● System Online</span>
+        </header>
+
+        <section class="welcome">
+            <div>
+                <h2>Live Health Monitoring</h2>
+                <p>Monitor sensor readings and system status in real time.</p>
+            </div>
+            <span class="demo-tag">SIMULATION MODE</span>
+        </section>
+
+        <section class="cards" id="monitoring">
+
+            <div class="card">
+                <p>Heart Rate</p>
+                <h2><span id="bpm">75</span> <small>BPM</small></h2>
+                <span class="normal">● Demo Reading</span>
+            </div>
+
+            <div class="card">
+                <p>Signal Quality</p>
+                <h2 id="quality">Good</h2>
+                <span class="normal">● Sensor Status</span>
+            </div>
+
+            <div class="card">
+                <p>Activity</p>
+                <h2 id="activity">Resting</h2>
+                <span class="normal">● Movement Data</span>
+            </div>
+
+            <div class="card">
+                <p>System Status</p>
+                <h2 id="status">Monitoring</h2>
+                <span class="normal">● AI Simulator</span>
+            </div>
+
+        </section>
+
+        <section class="panel">
+            <h2>Heart Rate Monitoring</h2>
+            <p>Simulated heart rate readings over time</p>
+            <div class="chart-area">
+                <canvas id="heartChart"></canvas>
+            </div>
+        </section>
+
+        <section class="panel" id="emergency">
+            <h2>Emergency Simulation</h2>
+            <p>Test the emergency alert interface using demo data.</p>
+
+            <div id="alertBox" class="alert-box">
+                <h3 id="alertTitle">System Monitoring</h3>
+                <p id="alertMessage">
+                    No simulated emergency alert is active.
+                </p>
+            </div>
+
+            <button id="simulateBtn" onclick="simulateAlert()">
+                Simulate Emergency Alert
+            </button>
+
+            <button class="reset-btn" onclick="resetSystem()">
+                Reset Simulation
+            </button>
+        </section>
+
+        <footer id="reports">
+            Live Guard AI | Team Apex | Web Simulator
+            <br>
+            Demo only – Not a medical diagnostic device.
+        </footer>
+
+    </main>
+
+    <script src="script.js"></script>
+</body>
+</html>
