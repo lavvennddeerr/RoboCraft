@@ -1,408 +1,558 @@
+:root {
+  --bg-page: #0b0f17;
+  --metal-1: #2b313d;
+  --metal-2: #171b22;
+  --strap-color: #161a22;
+  --screen-bg: #070a0f;
+  --card-bg: #111723;
+  --text-main: #f4f7fb;
+  --text-dim: #8f9bb3;
+  --safe: #10b981;
+  --warn: #f59e0b;
+  --danger: #ef4444;
+  --accent: #38bdf8;
+}
 
-
-/* =================================
-   LIVE GUARD AI - MAIN STYLE
-================================= */
-
-/* 1. Global Settings */
 * {
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: "Segoe UI", Tahoma, Arial, sans-serif;
 }
 
 body {
-    font-family: Arial, sans-serif;
-    background: #f3f6fb;
-    color: #1e293b;
-    display: flex;
-    min-height: 100vh;
+  min-height: 100vh;
+  background: radial-gradient(circle at top, #162033 0%, var(--bg-page) 70%);
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
 }
 
-/* =================================
-   2. SIDEBAR
-================================= */
-
-.sidebar {
-    width: 250px;
-    height: 100vh;
-    min-height: 100vh;
-    background: #101d35;
-    color: white;
-    padding: 30px 20px;
-
-    position: fixed;
-    top: 0;
-    left: 0;
-
-    display: flex;
-    flex-direction: column;
-
-    overflow-y: auto;
+.stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
 }
 
-.sidebar h2 {
-    color: #42d6c5;
-    font-size: 24px;
-    flex-shrink: 0;
+/* هيكل الساعة والسوار */
+.watch-assembly {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  filter: drop-shadow(0 24px 40px rgba(0, 0, 0, 0.7));
 }
 
-.subtitle {
-    color: #aab8ce;
-    margin-top: 10px;
-    font-size: 13px;
+.strap {
+  width: 168px;
+  height: 76px;
+  background: linear-gradient(90deg, #101319 0%, var(--strap-color) 50%, #101319 100%);
+  border: 1px solid #232936;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
 }
 
-/* Navigation */
-
-.sidebar nav {
-    margin-top: 55px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+.strap-top {
+  border-radius: 26px 26px 6px 6px;
+  border-bottom: none;
 }
 
-.sidebar nav a {
-    display: block;
-    color: #bdc9da;
-    text-decoration: none;
-    padding: 15px;
-    border-radius: 8px;
-    transition: 0.3s;
+.strap-bottom {
+  border-radius: 6px 6px 26px 26px;
+  border-top: none;
 }
 
-.sidebar nav a:hover,
-.sidebar nav a.active {
-    background: #233957;
-    color: #42d6c5;
+.strap-groove {
+  width: 110px;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.04);
 }
 
-/* Sidebar Footer */
-
-.sidebar-footer {
-    margin-top: auto;
-    padding-top: 30px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    flex-shrink: 0;
+.strap-hole {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #090c12;
+  border: 1px solid #262d3b;
 }
 
-.sidebar-footer span {
-    color: #42d6c5;
-    font-weight: bold;
-    font-size: 16px;
+.watch-body {
+  position: relative;
+  width: 286px;
+  height: 344px;
+  border-radius: 56px;
+  background: linear-gradient(145deg, var(--metal-1), var(--metal-2));
+  padding: 13px;
+  border: 2px solid #3c4454;
+  box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.14);
 }
 
-.sidebar-footer small {
-    color: #aab8ce;
-    font-size: 12px;
+/* التاج الرقمي والزر الجانبي */
+.hw-crown {
+  position: absolute;
+  left: -10px;
+  top: 76px;
+  width: 10px;
+  height: 44px;
+  border-radius: 6px 0 0 6px;
+  background: linear-gradient(180deg, #4b5568, #242934);
+  border: 1px solid #58637a;
+  cursor: pointer;
 }
 
-/* =================================
-   3. MAIN CONTENT
-================================= */
-
-.main-content {
-    margin-left: 250px;
-    width: calc(100% - 250px);
-    min-width: 0;
-    padding: 35px;
+.hw-side-btn {
+  position: absolute;
+  left: -8px;
+  top: 142px;
+  width: 8px;
+  height: 62px;
+  border-radius: 5px 0 0 5px;
+  background: linear-gradient(180deg, #b91c1c, #7f1d1d);
+  border: 1px solid #ef4444;
+  cursor: pointer;
 }
 
-/* =================================
-   4. HEADER
-================================= */
-
-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 30px;
-    gap: 15px;
-    flex-wrap: wrap;
+.watch-bezel {
+  width: 100%;
+  height: 100%;
+  border-radius: 44px;
+  background: #000;
+  padding: 6px;
+  border: 1px solid #1f2530;
 }
 
-header h1 {
-    font-size: 27px;
+.watch-screen {
+  width: 100%;
+  height: 100%;
+  border-radius: 38px;
+  background: var(--screen-bg);
+  padding: 12px 13px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  transition: box-shadow 0.3s ease, border-color 0.3s ease;
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-header p {
-    color: #718096;
-    margin-top: 8px;
+.watch-screen.state-alert {
+  box-shadow: inset 0 0 24px rgba(239, 68, 68, 0.45);
+  border-color: rgba(239, 68, 68, 0.65);
 }
 
-.system-status {
-    color: #159b79;
-    font-size: 13px;
+/* شريط الحالة */
+.status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--text-dim);
+  letter-spacing: 0.4px;
 }
 
-/* =================================
-   5. WELCOME SECTION
-================================= */
-
-.welcome {
-    background: #142b4c;
-    color: white;
-    border-radius: 14px;
-    padding: 30px;
-
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 15px;
-
-    margin-bottom: 25px;
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--safe);
 }
 
-.welcome p {
-    color: #bdc9da;
-    margin-top: 12px;
+.status-dot.danger {
+  background: var(--danger);
+  box-shadow: 0 0 8px var(--danger);
 }
 
-.demo-tag {
-    background: #245b65;
-    color: #6ff1dd;
-    padding: 10px;
-    border-radius: 7px;
-    font-size: 12px;
+.status-text {
+  font-weight: 700;
+  color: var(--accent);
 }
 
-/* =================================
-   6. MONITORING CARDS
-================================= */
-
-.cards {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 18px;
-    margin-bottom: 25px;
+/* الشاشات الداخلية */
+.screen-view {
+  display: none;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  padding: 6px 0 4px;
 }
 
-.card,
-.panel {
-    background: white;
-    padding: 25px;
-    border-radius: 12px;
-    box-shadow: 0 3px 15px #00000008;
-    min-width: 0;
+.screen-view.active {
+  display: flex;
 }
 
-.card p,
-.panel p {
-    color: #718096;
-    margin-bottom: 18px;
+/* الشاشة الرئيسية */
+.clock-block {
+  text-align: center;
 }
 
-.card h2 {
-    font-size: 27px;
-    margin-bottom: 15px;
+.clock-time {
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 1px;
 }
 
-.card h2 small {
-    font-size: 13px;
-    color: #718096;
+.clock-date {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 2px;
 }
 
-.normal {
-    color: #159b79;
-    font-size: 13px;
+.hr-card {
+  background: var(--card-bg);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 18px;
+  padding: 9px 10px;
+  text-align: center;
 }
 
-/* =================================
-   7. CHART SECTION
-================================= */
-
-.panel {
-    margin-bottom: 25px;
+.hr-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 5px;
 }
 
-.panel h2 {
-    margin-bottom: 12px;
+.heart-icon {
+  color: var(--danger);
+  font-size: 15px;
+  animation: beat 1s infinite;
 }
 
-.chart-area {
-    width: 100%;
-    height: 260px;
-    margin-top: 20px;
+@keyframes beat {
+  0%, 100% { transform: scale(1); }
+  25% { transform: scale(1.25); }
 }
 
-canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
+.hr-value {
+  font-size: 28px;
+  font-weight: 800;
 }
 
-/* =================================
-   8. EMERGENCY ALERT
-================================= */
-
-.alert-box {
-    background: #eef8f5;
-    border-left: 4px solid #159b79;
-    padding: 20px;
-    border-radius: 7px;
-    margin: 20px 0;
+.hr-unit {
+  font-size: 11px;
+  color: var(--text-dim);
 }
 
-.alert-box h3 {
-    margin-bottom: 5px;
+#ppgCanvas {
+  width: 100%;
+  height: 38px;
+  display: block;
+  margin: 4px 0;
 }
 
-.alert-box.warning {
-    background: #fff3e9;
-    border-color: #e58a36;
+.activity-row {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
 }
 
-/* Buttons */
-
-button {
-    padding: 13px 20px;
-    border: none;
-    border-radius: 7px;
-    background: #087f8c;
-    color: white;
-    cursor: pointer;
-    margin: 5px;
-    font-size: 14px;
-    transition: 0.3s;
+.pill {
+  font-size: 9.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
 }
 
-button:hover {
-    opacity: 0.85;
-    transform: translateY(-1px);
+.pill-rest { color: #93c5fd; }
+.pill-move { color: #fcd34d; }
+.pill-ok { color: #6ee7b7; }
+
+.home-actions {
+  display: grid;
+  grid-template-columns: 1.4fr 0.8fr;
+  gap: 6px;
 }
 
-button:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+/* الأزرار */
+.btn {
+  border: none;
+  border-radius: 12px;
+  padding: 7px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  color: #fff;
+  transition: transform 0.12s ease, opacity 0.15s ease;
 }
 
-.reset-btn {
-    background: #64748b;
+.btn:active {
+  transform: scale(0.97);
 }
 
-/* =================================
-   9. FOOTER
-================================= */
-
-footer {
-    text-align: center;
-    color: #718096;
-    padding: 25px;
-    font-size: 13px;
-    line-height: 1.5;
+.btn-warn {
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
 }
 
-/* =================================
-   10. RESPONSIVE DESIGN
-================================= */
-
-/* Tablets */
-
-@media (max-width: 1100px) {
-    .cards {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .main-content {
-        padding: 25px;
-    }
+.btn-safe {
+  background: linear-gradient(135deg, #059669, #047857);
 }
 
-/* Mobile */
-
-@media (max-width: 650px) {
-
-    body {
-        display: block;
-    }
-
-    .sidebar {
-        width: 100%;
-        height: auto;
-        min-height: auto;
-        position: relative;
-        padding: 20px;
-        overflow: visible;
-    }
-
-    .sidebar nav {
-        margin-top: 20px;
-        gap: 5px;
-    }
-
-    .sidebar nav a {
-        padding: 12px;
-    }
-
-    .sidebar-footer {
-        display: none;
-    }
-
-    .main-content {
-        margin-left: 0;
-        width: 100%;
-        padding: 18px;
-    }
-
-    header,
-    .welcome {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-
-    header h1 {
-        font-size: 23px;
-    }
-
-    .cards {
-        grid-template-columns: 1fr;
-    }
-
-    .chart-area {
-        height: 200px;
-    }
-
-    .panel,
-    .card {
-        padding: 20px;
-    }
-
-    button {
-        max-width: 100%;
-    }
+.btn-ghost {
+  background: #1b2434;
+  color: #dbeafe;
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-/* FINAL SIDEBAR OVERLAP FIX */
-
-.sidebar {
-    height: 100vh;
-    min-height: 100vh;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
+.btn-danger-outline {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.45);
 }
 
-.sidebar nav {
-    flex-shrink: 0;
-    margin-top: 55px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+.btn-sm {
+  padding: 5px 8px;
+  font-size: 10px;
+  width: 100%;
 }
 
-.sidebar nav a {
-    flex-shrink: 0;
-    min-height: 50px;
-    display: flex;
-    align-items: center;
+/* شاشة التنبيه والعد التنازلي */
+.alert-header {
+  text-align: center;
 }
 
-.sidebar-footer {
-    position: static;
-    flex-shrink: 0;
-    margin-top: auto;
-    padding-top: 30px;
-    padding-bottom: 10px;
+.badge-danger {
+  display: inline-block;
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.alert-bpm {
+  font-size: 20px;
+  font-weight: 800;
+  color: #f87171;
+  margin-top: 2px;
+}
+
+.alert-bpm small {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.countdown-ring {
+  width: 68px;
+  height: 68px;
+  margin: 0 auto;
+  border-radius: 50%;
+  border: 3px solid var(--danger);
+  background: rgba(239, 68, 68, 0.1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.countdown-ring span {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.countdown-ring small {
+  font-size: 9px;
+  color: #fca5a5;
+}
+
+.alert-hint {
+  text-align: center;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* شاشة التصعيد واختيار المستشفى */
+.esc-banner {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  border-radius: 12px;
+  padding: 6px 8px;
+  text-align: center;
+  font-size: 10px;
+}
+
+.esc-banner strong {
+  display: block;
+  color: #fcd34d;
+  font-size: 11px;
+}
+
+.hospital-title {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.hospital-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hospital-item {
+  width: 100%;
+  text-align: right;
+  background: var(--card-bg);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 11px;
+  padding: 6px 8px;
+  color: var(--text-main);
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10.5px;
+}
+
+.hospital-item:hover {
+  border-color: var(--accent);
+  background: #162133;
+}
+
+.hospital-dist {
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+/* شاشة مكالمة AI للمستشفى */
+.call-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  border-radius: 12px;
+  padding: 7px 9px;
+}
+
+.call-pulse {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--safe);
+  box-shadow: 0 0 10px var(--safe);
+  flex-shrink: 0;
+}
+
+.call-status {
+  font-size: 10px;
+  color: #6ee7b7;
+}
+
+.call-hospital {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.call-script {
+  background: var(--card-bg);
+  border-radius: 12px;
+  padding: 8px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* شاشة الحدود */
+.profile-title {
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.profile-card {
+  background: var(--card-bg);
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.profile-row {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  padding-bottom: 4px;
+}
+
+.profile-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+/* نقاط التنقل السفلية */
+.screen-dots {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+
+.dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.dot.active {
+  background: var(--accent);
+  width: 12px;
+  border-radius: 99px;
+}
+
+/* شريط التحكم الخارجي */
+.sim-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(17, 23, 35, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 10px 14px;
+  border-radius: 16px;
+}
+
+.sim-label {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.ctrl-btn {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 6px 11px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ctrl-btn:hover {
+  border-color: var(--accent);
+}
+
+.ctrl-btn.danger {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
 }

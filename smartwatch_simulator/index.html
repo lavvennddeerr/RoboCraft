@@ -1,113 +1,166 @@
-
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ar" dir="rtl">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Live Guard AI</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Guard AI — Smartwatch Simulator</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <main class="stage">
+    <!-- الساعة الذكية -->
+    <div class="watch-assembly" aria-label="Smartwatch Simulator">
+      <!-- السوار العلوي -->
+      <div class="strap strap-top">
+        <div class="strap-groove"></div>
+        <div class="strap-groove"></div>
+      </div>
 
-    <aside class="sidebar">
-        <h2>♥ Live Guard</h2>
-        <p class="subtitle">AI Monitoring System</p>
+      <!-- جسم الساعة -->
+      <div class="watch-body">
+        <!-- التاج الرقمي والزر الجانبي -->
+        <button id="crownBtn" class="hw-crown" title="العودة للشاشة الرئيسية" aria-label="Home Crown"></button>
+        <button id="sideBtn" class="hw-side-btn" title="زر الطوارئ السريع (SOS)" aria-label="SOS Side Button"></button>
 
-        <nav>
-            <a class="active" href="#">Dashboard</a>
-            <a href="#monitoring">Live Monitoring</a>
-            <a href="#emergency">Emergency Alerts</a>
-            <a href="#reports">Reports</a>
-        </nav>
+        <!-- الإطار الداخلي وشاشة الساعة -->
+        <div class="watch-bezel">
+          <div id="watchScreen" class="watch-screen state-normal">
+            <!-- شريط الحالة العلوي -->
+            <header class="status-bar">
+              <span id="statusDot" class="status-dot ok"></span>
+              <span id="statusLabel" class="status-text">LIVE GUARD</span>
+              <span class="battery">94% 🔋</span>
+            </header>
 
-        <div class="sidebar-footer">
-            <span>APEX TEAM</span>
-            <small>Emergency & Crisis Management</small>
+            <!-- الشاشة 1: الواجهة الطبيعية للساعة + النبض -->
+            <section id="viewHome" class="screen-view active">
+              <div class="clock-block">
+                <div id="clockTime" class="clock-time">20:21</div>
+                <div id="clockDate" class="clock-date">الجمعة • 11 ديسمبر</div>
+              </div>
+
+              <div class="hr-card">
+                <div class="hr-top">
+                  <span class="heart-icon" id="heartIcon">❤</span>
+                  <span id="hrValue" class="hr-value">74</span>
+                  <span class="hr-unit">BPM</span>
+                </div>
+                <canvas id="ppgCanvas" width="210" height="42"></canvas>
+                <div class="activity-row">
+                  <span id="activityBadge" class="pill pill-rest">في وضع الراحة</span>
+                  <span id="qualityBadge" class="pill pill-ok">إشارة ممتازة</span>
+                </div>
+              </div>
+
+              <div class="home-actions">
+                <button id="btnTriggerAlert" class="btn btn-warn">محاكاة نبض خطر</button>
+                <button id="btnOpenProfile" class="btn btn-ghost">الحدود</button>
+              </div>
+            </section>
+
+            <!-- الشاشة 2: تنبيه مرتدي الساعة والعد التنازلي 30 ثانية -->
+            <section id="viewAlert" class="screen-view">
+              <div class="alert-header">
+                <span class="badge-danger">تنبيه نبض غير طبيعي</span>
+                <div class="alert-bpm"><span id="alertHrValue">152</span> <small>BPM أثناء الراحة</small></div>
+              </div>
+
+              <div class="countdown-ring">
+                <span id="countdownNum">30</span>
+                <small>ثانية للرد</small>
+              </div>
+
+              <p class="alert-hint">هل أنت بخير؟ سيتم إشعار جهات الاتصال تلقائياً.</p>
+
+              <div class="btn-stack">
+                <button id="btnCancelExercise" class="btn btn-safe">أنا بخير (كنت أتمرن)</button>
+                <button id="btnCancelFalse" class="btn btn-ghost">إلغاء (إنذار خاطئ)</button>
+                <button id="btnSkipCountdown" class="btn btn-danger-outline">تخطي العدّ الآن ⏭</button>
+              </div>
+            </section>
+
+            <!-- الشاشة 3: إشعار جهات الاتصال واختيار المستشفى -->
+            <section id="viewEscalation" class="screen-view">
+              <div class="esc-banner">
+                <strong>تم إرسال تنبيه الطوارئ</strong>
+                <span>إلى جهات الاتصال + الموقع GPS</span>
+              </div>
+
+              <div class="hospital-title">اختر المستشفى للاتصال الآلي:</div>
+              <div id="hospitalList" class="hospital-list"></div>
+
+              <div class="esc-footer">
+                <button id="btnRefuseCall" class="btn btn-ghost btn-sm">رفض الاتصال</button>
+              </div>
+            </section>
+
+            <!-- الشاشة 4: مكالمة AI للمستشفى -->
+            <section id="viewCall" class="screen-view">
+              <div class="call-top">
+                <span class="call-pulse"></span>
+                <div>
+                  <div class="call-status">AI يتصل بالمستشفى...</div>
+                  <div id="chosenHospitalName" class="call-hospital">مستشفى الجامعة الأردنية</div>
+                </div>
+              </div>
+
+              <div id="callScriptBox" class="call-script"></div>
+
+              <button id="btnEndCall" class="btn btn-safe">إنهاء والعودة للساعة</button>
+            </section>
+
+            <!-- الشاشة 5: إعدادات حدود النبض -->
+            <section id="viewProfile" class="screen-view">
+              <div class="profile-title">حدود المراقبة أثناء الراحة</div>
+              <div class="profile-card">
+                <div class="profile-row">
+                  <span>الحد الأدنى:</span>
+                  <strong id="minBpmText">50 BPM</strong>
+                </div>
+                <div class="profile-row">
+                  <span>الحد الأقصى:</span>
+                  <strong id="maxBpmText">120 BPM</strong>
+                </div>
+                <div class="profile-row">
+                  <span>مدة التأكيد:</span>
+                  <strong>32 ثانية</strong>
+                </div>
+                <div class="profile-row">
+                  <span>الموقع:</span>
+                  <strong>عمّان (32.55, 35.84)</strong>
+                </div>
+              </div>
+              <button id="btnBackHome" class="btn btn-ghost">رجوع للساعة</button>
+            </section>
+
+            <!-- نقاط التنقل السفلية داخل الساعة -->
+            <footer class="screen-dots">
+              <span class="dot active" data-dot="home"></span>
+              <span class="dot" data-dot="alert"></span>
+              <span class="dot" data-dot="escalation"></span>
+              <span class="dot" data-dot="call"></span>
+            </footer>
+          </div>
         </div>
+      </div>
+
+      <!-- السوار السفلي -->
+      <div class="strap strap-bottom">
+        <div class="strap-hole"></div>
+        <div class="strap-hole"></div>
+        <div class="strap-hole"></div>
+      </div>
+    </div>
+
+    <!-- شريط تحكم خارجي خفيف للتجربة السريعة -->
+    <aside class="sim-controls">
+      <span class="sim-label">أدوات محاكاة الحساسات:</span>
+      <button id="simNormalBtn" class="ctrl-btn">وضع طبيعي (74 BPM)</button>
+      <button id="simExerciseBtn" class="ctrl-btn">تمرين رياضي (142 BPM + حركة)</button>
+      <button id="simDangerBtn" class="ctrl-btn danger">نبض خطر أثناء الراحة (152 BPM)</button>
     </aside>
+  </main>
 
-    <main class="main-content">
-
-        <header>
-            <div>
-                <h1>Monitoring Dashboard</h1>
-                <p>Welcome to Live Guard AI Simulator</p>
-            </div>
-            <span class="system-status">● System Online</span>
-        </header>
-
-        <section class="welcome">
-            <div>
-                <h2>Live Health Monitoring</h2>
-                <p>Monitor sensor readings and system status in real time.</p>
-            </div>
-            <span class="demo-tag">SIMULATION MODE</span>
-        </section>
-
-        <section class="cards" id="monitoring">
-
-            <div class="card">
-                <p>Heart Rate</p>
-                <h2><span id="bpm">75</span> <small>BPM</small></h2>
-                <span class="normal">● Demo Reading</span>
-            </div>
-
-            <div class="card">
-                <p>Signal Quality</p>
-                <h2 id="quality">Good</h2>
-                <span class="normal">● Sensor Status</span>
-            </div>
-
-            <div class="card">
-                <p>Activity</p>
-                <h2 id="activity">Resting</h2>
-                <span class="normal">● Movement Data</span>
-            </div>
-
-            <div class="card">
-                <p>System Status</p>
-                <h2 id="status">Monitoring</h2>
-                <span class="normal">● AI Simulator</span>
-            </div>
-
-        </section>
-
-        <section class="panel">
-            <h2>Heart Rate Monitoring</h2>
-            <p>Simulated heart rate readings over time</p>
-            <div class="chart-area">
-                <canvas id="heartChart"></canvas>
-            </div>
-        </section>
-
-        <section class="panel" id="emergency">
-            <h2>Emergency Simulation</h2>
-            <p>Test the emergency alert interface using demo data.</p>
-
-            <div id="alertBox" class="alert-box">
-                <h3 id="alertTitle">System Monitoring</h3>
-                <p id="alertMessage">
-                    No simulated emergency alert is active.
-                </p>
-            </div>
-
-            <button id="simulateBtn" onclick="simulateAlert()">
-                Simulate Emergency Alert
-            </button>
-
-            <button class="reset-btn" onclick="resetSystem()">
-                Reset Simulation
-            </button>
-        </section>
-
-        <footer id="reports">
-            Live Guard AI | Team Apex | Web Simulator
-            <br>
-            Demo only – Not a medical diagnostic device.
-        </footer>
-
-    </main>
-
-    <script src="script.js"></script>
+  <script src="script.js"></script>
 </body>
 </html>
