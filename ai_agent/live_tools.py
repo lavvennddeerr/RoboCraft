@@ -1,6 +1,7 @@
 """Real tools added next to tools.py.
 
 - RetryingFinder   : tries the public map service again when it is busy. Never invents hospitals.
+- NominatimFinder  : second REAL OpenStreetMap service, used by FallbackFinder when the first fails.
 - NtfyNotifier     : REAL push notification through ntfy.sh (no account, no key).
 - TwilioTestCaller : REAL voice call to the TEAM'S test phone. It never dials a hospital.
 """
@@ -8,16 +9,18 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import secrets
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable, Mapping
 from xml.sax.saxutils import escape
 
 from ai_agent.approval import ApprovalToken, require_token
-from ai_agent.models import Contact, Hospital, Location, ToolError, mask_phone
+from ai_agent.models import Contact, Hospital, Location, ToolError, haversine_km, mask_phone
 from ai_agent.tools import USER_AGENT, HospitalFinder
 
 
@@ -42,6 +45,76 @@ class RetryingFinder:
             else:  # last try: if it fails too, the agent is told
                 self._answers[key] = self.inner.find(location, limit)
         return list(self._answers[key])
+
+
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+
+
+def _get(url: str) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return response.read()
+
+
+@dataclass
+class NominatimFinder:
+    """The same OpenStreetMap data through a different public server."""
+
+    radius_km: float = 10.0
+    get: Callable[[str], bytes] = _get
+
+    def find(self, location: Location, limit: int = 5) -> list[Hospital]:
+        dlat = self.radius_km / 111.0
+        dlon = self.radius_km / (111.0 * max(math.cos(math.radians(location.lat)), 0.1))
+        query = urllib.parse.urlencode({
+            "q": "[hospital]", "format": "jsonv2", "bounded": 1, "limit": 40,
+            "extratags": 1, "accept-language": "en",
+            "viewbox": f"{location.lon - dlon},{location.lat + dlat},{location.lon + dlon},{location.lat - dlat}",
+        })
+        try:
+            rows = json.loads(self.get(f"{NOMINATIM_URL}?{query}"))
+            found = [self._hospital(row, location) for row in rows if row.get("type") == "hospital"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise ToolError(f"second map service failed ({type(error).__name__})") from None
+        unique: list[Hospital] = []
+        for hospital in sorted(found, key=lambda h: h.distance_km):
+            if not any(
+                hospital.name == kept.name and haversine_km(hospital.lat, hospital.lon, kept.lat, kept.lon) < 0.3
+                for kept in unique
+            ):
+                unique.append(hospital)
+        if not unique:
+            raise ToolError("second map service found no hospital")
+        return unique[:limit]
+
+    @staticmethod
+    def _hospital(row: Mapping, location: Location) -> Hospital:
+        tags = row.get("extratags") or {}
+        lat, lon = float(row["lat"]), float(row["lon"])
+        return Hospital(
+            name=row.get("name") or str(row.get("display_name", "Unnamed hospital")).split(",")[0],
+            lat=lat,
+            lon=lon,
+            distance_km=round(haversine_km(location.lat, location.lon, lat, lon), 2),
+            phone=tags.get("phone") or tags.get("contact:phone"),
+            emergency={"yes": True, "no": False}.get(str(tags.get("emergency", "")).lower()),
+        )
+
+
+@dataclass
+class FallbackFinder:
+    """Asks each REAL map service in turn."""
+
+    finders: tuple[HospitalFinder, ...]
+
+    def find(self, location: Location, limit: int = 5) -> list[Hospital]:
+        problems = []
+        for finder in self.finders:
+            try:
+                return finder.find(location, limit)
+            except ToolError as error:
+                problems.append(str(error))
+        raise ToolError("; ".join(problems))
 
 
 def _post(url: str, body: bytes, headers: Mapping[str, str]) -> bytes:
