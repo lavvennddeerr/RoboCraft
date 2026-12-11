@@ -161,7 +161,7 @@ def main() -> None:
         elif args.offline:
             sms = DryRunSmsSender()
         else:
-            sms = NtfyNotifier(args.topic)
+            sms = NtfyNotifier(args.topic or os.environ.get("NTFY_TOPIC"))
             # the topic is public: no real name, and one notification, not one per contact
             settings = replace(
                 settings,
