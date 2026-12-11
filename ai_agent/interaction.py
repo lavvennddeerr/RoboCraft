@@ -82,21 +82,39 @@ class ScriptedInteraction:
         return None
 
 
+_reader: tuple[threading.Thread, queue.Queue] | None = None  # the one pending input() call
+
+
 def _timed_input(prompt: str, seconds: float) -> str | None:
-    """input() that gives up after some seconds. The waiting thread is left to end by itself."""
-    answers: queue.Queue[str] = queue.Queue()
+    """input() that gives up after some seconds.
 
-    def read() -> None:
-        try:
-            answers.put(input(prompt))
-        except EOFError:
-            pass
+    Only one input() is ever waiting. A question that timed out leaves it in place and the next
+    question uses it, so the old question cannot swallow the new answer. A line typed before the
+    new question appeared is thrown away: it must never approve anything.
+    """
+    global _reader
+    if _reader is not None:
+        thread, answers = _reader
+        if not answers.empty() or not thread.is_alive():
+            _reader = None
+    if _reader is None:
+        answers = queue.Queue()
 
-    threading.Thread(target=read, daemon=True).start()
+        def read(box: queue.Queue = answers) -> None:
+            try:
+                box.put(input())
+            except EOFError:
+                pass
+
+        _reader = (threading.Thread(target=read, daemon=True), answers)
+        _reader[0].start()
+    print(prompt, end="", flush=True)
     try:
-        return answers.get(timeout=seconds)
+        answer = _reader[1].get(timeout=seconds)
     except queue.Empty:
         return None
+    _reader = None
+    return answer
 
 
 class ConsoleInteraction:

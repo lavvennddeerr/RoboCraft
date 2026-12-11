@@ -1,23 +1,25 @@
 """Run the whole chain on generated signals: window -> pulse -> detector -> agent.
 
-    python -m ai_agent.demo            offline dry run: nothing is sent or called, hospitals are FAKE
-    python -m ai_agent.demo --osm      real hospitals from OpenStreetMap (needs internet)
-    python -m ai_agent.demo --sms      also send REAL test SMS to your saved contacts (Twilio)
-    python -m ai_agent.demo --console  one live case where YOU answer the questions in the terminal
-    python -m ai_agent.demo --log      also append each case to logs/cases.jsonl
+    python -m ai_agent.demo --console          one case where YOU answer and approve (start here)
+    python -m ai_agent.demo                    six scripted cases
+    python -m ai_agent.demo --console --call   also place a REAL call to the team's test phone
+    python -m ai_agent.demo --offline          no internet: FAKE hospitals, nothing is sent
+    python -m ai_agent.demo --lat 31.95 --lon 35.91   use another (simulated) position
+    python -m ai_agent.demo --log              also append each case to logs/cases.jsonl
 
-The phone call to a hospital is always a dry run for now.
+By default the map (OpenStreetMap) and the notification (ntfy.sh) are REAL and need no key.
+A hospital is never called.
 """
 
 from __future__ import annotations
-from ai_agent.models import AlertInfo, Contact, Location, PatientProfile, ToolError
+
 import argparse
 import os
 import sys
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from ai_agent.agent import EmergencyAgent, Outcome, format_plan, write_case
+from ai_agent.agent import CaseResult, EmergencyAgent, Outcome, format_plan, write_case
 from ai_agent.detector import EmergencyDetector, reading_from_window
 from ai_agent.interaction import (
     ApprovalResult,
@@ -25,7 +27,8 @@ from ai_agent.interaction import (
     ScriptedInteraction,
     UserResponse,
 )
-from ai_agent.models import AlertInfo, Contact, Location, ToolError
+from ai_agent.live_tools import NtfyNotifier, RetryingFinder, TwilioTestCaller
+from ai_agent.models import AlertInfo, Contact, Location, PatientProfile, ToolError
 from ai_agent.settings import Settings, load_settings
 from ai_agent.tools import (
     DryRunCaller,
@@ -34,6 +37,8 @@ from ai_agent.tools import (
     SampleHospitalFinder,
     TwilioSmsSender,
 )
+
+PLACEHOLDER_PHONE = "+962790000000"  # never dialled or texted
 
 
 class BrokenFinder:
@@ -77,15 +82,34 @@ def make_alert(profile: PatientProfile | None = None) -> AlertInfo:
             )
     sys.exit("The detector did not alert on the generated signal. Check the model with: python -m ai_agent.detector")
 
-def show(title: str, agent: EmergencyAgent, alert: AlertInfo, sms: DryRunSmsSender | None, caller: DryRunCaller, log: bool, details: bool = True) -> Outcome:
+
+def label_honestly(result: CaseResult, sms, caller) -> None:
+    """Say in the plan (and the log) exactly what left this computer and what did not."""
+    for step in result.plan:
+        if step.status != "done":
+            continue
+        if step.name == "text_contacts":
+            if isinstance(sms, DryRunSmsSender):
+                step.detail = f"DRY RUN: {result.sms_sent} message(s) prepared, nothing sent"
+            elif isinstance(sms, NtfyNotifier):
+                step.tool, step.detail = "ntfy", f"REAL notification published: {sms.url}"
+        elif step.name == "call_hospital":
+            if isinstance(caller, DryRunCaller):
+                step.detail = f"DRY RUN: no call made (would be about {result.hospital.name})"
+            else:
+                step.detail = "REAL call requested from Twilio to the team's test phone, not to the hospital"
+
+
+def show(title: str, agent: EmergencyAgent, alert: AlertInfo, sms: DryRunSmsSender | None, caller, log: bool, details: bool = True) -> Outcome:
     print(f"\n=== {title}")
     result = agent.handle(alert)
+    label_honestly(result, agent.sms, caller)
     print(format_plan(result.plan))
     print(f"  -> outcome: {result.outcome.value}")
     if details and sms is not None and sms.sent:
-        print(f"  (dry run) SMS to {len(sms.sent)} contact(s). Text: {sms.sent[0][1]}")
+        print(f"  (dry run) message text: {sms.sent[0][1]}")
     if details and caller.calls:
-        print(f"  (dry run) call script: {caller.calls[-1][1]}")
+        print(f"  call script: {caller.calls[-1][1]}")
     if log:
         write_case(result, alert)
     return result.outcome
@@ -95,36 +119,78 @@ def real_or_fake_contacts(settings: Settings, real_sms: bool) -> Settings:
     if settings.contacts:
         return settings
     number = os.environ.get("TEST_PHONE_NUMBER", "")
-    if real_sms and number:
+    if real_sms:
+        if not number:
+            sys.exit("--sms needs saved contacts or TEST_PHONE_NUMBER in .env")
         return replace(settings, contacts=(Contact("Test contact", number),))
-    return replace(settings, contacts=(Contact("Demo contact", "+962790000000"),))
+    return replace(settings, contacts=(Contact("Demo contact", PLACEHOLDER_PHONE),))
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--console", action="store_true", help="answer the questions yourself")
+    parser.add_argument("--call", action="store_true", help="REAL Twilio call to the team's test phone")
+    parser.add_argument("--offline", action="store_true", help="FAKE hospitals, nothing is sent")
+    parser.add_argument("--sms", action="store_true", help="Twilio SMS instead of ntfy (needs a paid account)")
+    parser.add_argument("--topic", help="ntfy topic name (default: a new random one)")
+    parser.add_argument("--lat", type=float, help="simulated latitude")
+    parser.add_argument("--lon", type=float, help="simulated longitude")
+    parser.add_argument("--log", action="store_true", help="append cases to logs/cases.jsonl")
+    parser.add_argument("--osm", action="store_true", help=argparse.SUPPRESS)  # the default now
+    args = parser.parse_args()
+    if args.offline and (args.call or args.sms):
+        parser.error("--offline cannot be used with --call or --sms")
+    if args.call and not args.console:
+        parser.error("--call needs --console: a real call needs a real person's approval")
+    if (args.lat is None) != (args.lon is None):
+        parser.error("give both --lat and --lon")
+    if args.lat is not None and not (-90 <= args.lat <= 90 and -180 <= args.lon <= 180):
+        parser.error("--lat must be -90..90 and --lon -180..180")
+    return args
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--osm", action="store_true", help="real hospitals from OpenStreetMap")
-    parser.add_argument("--sms", action="store_true", help="send real test SMS with Twilio")
-    parser.add_argument("--console", action="store_true", help="answer the questions yourself")
-    parser.add_argument("--log", action="store_true", help="append cases to logs/cases.jsonl")
-    args = parser.parse_args()
-
+    args = parse_args()
     settings = real_or_fake_contacts(load_settings(), args.sms)
-    finder = OpenStreetMapFinder() if args.osm else SampleHospitalFinder()
-    print("Hospitals:", "REAL (OpenStreetMap)" if args.osm else "FAKE sample hospitals (offline demo)")
-    print("SMS      :", "REAL (Twilio)" if args.sms else "dry run, nothing is sent")
-    print("Hospital call: dry run, nothing is called")
-    print(f"Location : {settings.location.lat}, {settings.location.lon} ({settings.location.source})")
-    alert = make_alert(settings.patient_profile)
-    
-    sms = TwilioSmsSender() if args.sms else DryRunSmsSender()
+    if args.lat is not None:
+        settings = replace(settings, location=replace(settings.location, lat=args.lat, lon=args.lon))
+
+    try:
+        if args.sms:
+            sms = TwilioSmsSender()
+        elif args.offline:
+            sms = DryRunSmsSender()
+        else:
+            sms = NtfyNotifier(args.topic)
+            # the topic is public: no real name, and one notification, not one per contact
+            settings = replace(
+                settings,
+                wearer_name="the wearer",
+                contacts=(Contact("Topic subscribers", PLACEHOLDER_PHONE),),
+            )
+        real_caller = TwilioTestCaller() if args.call else None
+    except (ToolError, ImportError) as error:
+        sys.exit(f"Cannot start: {error}")
+
+    finder = SampleHospitalFinder() if args.offline else RetryingFinder(OpenStreetMapFinder(timeout=12.0))
     dry_sms = sms if isinstance(sms, DryRunSmsSender) else None
 
+    print("Hospitals    :", "OFFLINE, FAKE sample hospitals" if args.offline else "REAL (OpenStreetMap)")
+    if isinstance(sms, NtfyNotifier):
+        print(f"Notification : REAL (ntfy.sh). Open this page to watch it arrive: {sms.url}")
+    else:
+        print("Notification :", "REAL SMS (Twilio)" if args.sms else "dry run, nothing is sent")
+    print("Hospital call:", "REAL, to the team's test phone" if args.call else "dry run, nothing is called")
+    print(f"Location     : {settings.location.lat}, {settings.location.lon} ({settings.location.source})")
+    alert = make_alert(settings.patient_profile)
+
     if args.console:
-        caller = DryRunCaller()
+        caller = real_caller or DryRunCaller()
         agent = EmergencyAgent(finder, sms, caller, ConsoleInteraction(), settings)
         show("Live case: you answer", agent, alert, dry_sms, caller, args.log)
         return
 
+    print("The answers in these cases are scripted. Use --console to answer yourself.")
     cases = [
         ("1. The wearer cancels: was exercising", finder, ScriptedInteraction(wearer=UserResponse("dismiss", "I was exercising"))),
         ("2. No answer; a person approves the nearest hospital", finder, ScriptedInteraction(approve_number=1)),
