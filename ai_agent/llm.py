@@ -196,7 +196,8 @@ class TriageAssistant:
             if hospital is not None
             else "no nearby hospital result is available"
         )
-        summary_fallback = f"Possible resting heart-rate alert; {wearer_status}."
+        kind = "resting" if alert.activity == "rest" else "exercise"
+        summary_fallback = f"Possible {kind} heart-rate alert; {wearer_status}."
         answer, warning = self._query(
             "Write a concise, factual, non-diagnostic one-sentence summary for an emergency "
             "response prototype. Do not invent symptoms, diagnoses, actions, or facts. Do not "
@@ -206,6 +207,7 @@ class TriageAssistant:
                 {
                     "audience": audience,
                     "baseline_kind": alert.baseline_kind,
+                    "activity": alert.activity,
                     "baseline_bpm": alert.safe_range,
                     "heart_rate_bpm": round(alert.hr_bpm, 1),
                     "abnormal_seconds": round(alert.seconds_abnormal, 1),
@@ -237,7 +239,8 @@ class TriageAssistant:
             )
         else:
             baseline = (
-                f"Detector limits: {alert.safe_range[0]:.0f}–{alert.safe_range[1]:.0f} BPM."
+                f"Detector limits{'' if alert.activity == 'rest' else ' for exercise'}: "
+                f"{alert.safe_range[0]:.0f}–{alert.safe_range[1]:.0f} BPM."
             )
         if hospital is not None:
             emergency_tag = {True: "yes", False: "no"}.get(hospital.emergency, "unknown")
@@ -390,7 +393,8 @@ class TriageAssistant:
         )
         trend = " -> ".join(f"{value:.0f}" for value in alert.trend_bpm[-5:])
         return (
-            f"Heart rate {alert.hr_bpm:.0f} BPM, abnormal for "
+            f"Heart rate {alert.hr_bpm:.0f} BPM "
+            f"{'at rest' if alert.activity == 'rest' else 'during or just after exercise'}, abnormal for "
             f"{alert.seconds_abnormal:.0f} seconds; {baseline}; "
             f"recent trend {trend or f'{alert.hr_bpm:.0f}'} BPM."
         )

@@ -303,9 +303,18 @@ Safety and current prototype limits:
   LLM_TIMEOUT_SECONDS=4
   ```
 
-- In patient mode, readings outside the calibration range (35–165 BPM) are skipped rather than
-  learned. Dismissing an alert or closing a case keeps the calibrated profile; only **Reset**
-  returns to normal mode. After a dismissal the detector stays quiet for its cool-down period.
+- The accelerometer decides which limits apply. At rest: the resting range (40–120 BPM, or the
+  patient's). While moving: the exercise limits (50–180 BPM). For 3 minutes after exercise that
+  lasted at least 45 s, the exercise limits still apply while the pulse comes down; a short jolt
+  of the arm does not count. Either way the pulse must stay outside the limits for 30 s.
+- In patient mode the detector keeps running with the default limits while calibrating. Only
+  clear resting windows that those limits call normal are learned (not during or just after
+  exercise), and a resting rate outside 40–120 BPM is never learned: such readings are skipped.
+  A wearer whose real resting range is outside it needs `PATIENT_REST_*` set by a person.
+  Dismissing an alert or closing a case keeps the calibrated profile; only **Reset** returns to
+  normal mode.
+- After "I'm OK" the detector stays quiet for 10 minutes, unless the pulse goes 20 BPM further
+  out of range than it was then. A case where help was requested ends without this quiet time.
 - `PATIENT_REST_MIN_BPM`, `PATIENT_REST_MAX_BPM` and `PATIENT_PERSIST_SECONDS` also set the
   simulator's normal-mode limits. Blank values in `.env` mean "use the default".
 - The bridge only accepts requests addressed to `127.0.0.1`/`localhost` from its own page, with

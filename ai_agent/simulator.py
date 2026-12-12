@@ -56,7 +56,9 @@ from shared.sensor_window import SensorWindow
 
 SIMULATOR_DIR = Path(__file__).resolve().parents[1] / "smartwatch_simulator"
 MAX_BODY_BYTES = 1_000_000
-JURY_BASELINE_MIN, JURY_BASELINE_MAX = 40, 150
+# Calibration learns only 40-120 BPM and the jury's simulated readings wander a few BPM around the
+# baseline, so the baseline must stay clear of both ends.
+JURY_BASELINE_MIN, JURY_BASELINE_MAX = 48, 112
 LOCAL_HOSTNAMES = {"127.0.0.1", "localhost", "::1"}
 PHONE_APPROVAL_SECONDS = 120.0  # default time for a contact to answer on their phone
 TWILIO_KEYS = ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER")
@@ -457,32 +459,37 @@ class SimulatorRuntime:
                 self._condition.notify_all()
                 return self.snapshot()
 
-            if self._mode == "patient" and self._profile is None:
-                if quality.reliable and quality.at_rest:
-                    if self._learner is None:
-                        raise RuntimeError("patient calibration is unavailable")
-                    learner = self._learner
-                    if not learner.floor_min_bpm <= hr_bpm <= learner.ceiling_max_bpm:
-                        # outside what calibration accepts: skip it instead of failing the window
-                        self._calibration_skipped += 1
-                        self._condition.notify_all()
-                        return self.snapshot()
-                    calibrated = learner.feed(hr_bpm)
-                    if calibrated["converged"]:
-                        self._profile = calibrated["profile"]
-                        self.detector.profile = self._profile
-                        self._phase = "normal"
-                        self._last_decision = None
-                self._condition.notify_all()
-                return self.snapshot()
-
             from ai_agent.detector import Reading
 
+            # The detector runs during calibration too (with the default limits), so a wearer
+            # in trouble while the watch is still learning is not missed.
             decision = self.detector.update(
                 Reading(timestamp, hr_bpm, movement, concentration)
             )
             self._last_decision = decision
-            self._phase = decision.status
+            calibrating = self._mode == "patient" and self._profile is None
+            if calibrating and quality.reliable and decision.activity == "rest":
+                if self._learner is None:
+                    raise RuntimeError("patient calibration is unavailable")
+                learner = self._learner
+                # Learn only from windows the default limits call normal at rest (not during or
+                # just after exercise), and never a rate outside 40-120 BPM.
+                if (
+                    decision.reason == "within_range"
+                    and learner.floor_min_bpm <= hr_bpm <= learner.ceiling_max_bpm
+                ):
+                    calibrated = learner.feed(hr_bpm)
+                    if calibrated["converged"]:
+                        self._profile = calibrated["profile"]
+                        self.detector.profile = self._profile
+                        calibrating = False
+                else:
+                    self._calibration_skipped += 1
+            self._phase = (
+                "calibrating"
+                if calibrating and decision.status in ("normal", "remeasure")
+                else decision.status
+            )
             start_agent = decision.status == "alert"
             if start_agent:
                 self._phase = "processing"
@@ -494,9 +501,14 @@ class SimulatorRuntime:
                     time=timestamp,
                     hr_bpm=hr_bpm,
                     seconds_abnormal=decision.seconds_abnormal,
-                    safe_range=self.detector.active_range(),
-                    baseline_kind="calibrated" if self._profile is not None else "normal",
+                    safe_range=self.detector.range_for(decision.activity),
+                    baseline_kind=(
+                        "calibrated"
+                        if self._profile is not None and decision.activity == "rest"
+                        else "normal"
+                    ),
                     trend_bpm=tuple(self._hr_history),
+                    activity=decision.activity,
                 )
                 self._alert_info = alert
             thread = threading.Thread(

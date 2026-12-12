@@ -8,10 +8,19 @@ from typing import Iterable, List, Optional
 from ai_agent.detector import EmergencyDetector
 from ai_agent.models import PatientProfile
 
+# Automatic calibration never learns a resting rate outside this range, so a wearer who is
+# already in trouble while calibrating cannot teach the watch that the trouble is "normal".
+# A wearer whose true resting range is outside it needs PATIENT_REST_* set by a person instead.
+CALIBRATION_MIN_BPM = 40.0
+CALIBRATION_MAX_BPM = 120.0
+
 
 @dataclass
 class AutoBaselineLearner:
-    """Feeds HR samples automatically, tracks mean convergence, and builds PatientProfile."""
+    """Feeds HR samples automatically, tracks mean convergence, and builds PatientProfile.
+
+    Readings outside floor_min_bpm..ceiling_max_bpm (40-120) are refused, and the learned range is
+    kept inside it too."""
 
     min_samples: int = 6
     max_samples: int = 20
@@ -20,8 +29,8 @@ class AutoBaselineLearner:
     max_std_bpm: float = 8.0
     min_half_width_bpm: float = 12.0
     std_multiplier: float = 2.0
-    floor_min_bpm: float = 35.0
-    ceiling_max_bpm: float = 165.0
+    floor_min_bpm: float = CALIBRATION_MIN_BPM
+    ceiling_max_bpm: float = CALIBRATION_MAX_BPM
     persist_seconds: Optional[float] = None
     samples: List[float] = field(default_factory=list)
     _means: List[float] = field(default_factory=list)

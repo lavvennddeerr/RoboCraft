@@ -114,14 +114,20 @@ class AlertInfo:
     safe_range: tuple[float, float] | None = None
     baseline_kind: str = "normal"
     trend_bpm: tuple[float, ...] = ()
+    activity: str = "rest"  # "rest", "exercise" or "recovery": which limits were broken
 
     def describe(self) -> str:
         if self.safe_range is not None:
             low_bpm, high_bpm = self.safe_range
-            range_text = f"patient safe range ({low_bpm:.0f}-{high_bpm:.0f} BPM)"
+            kind = "patient safe range" if self.activity == "rest" else "safe range for exercise"
+            range_text = f"{kind} ({low_bpm:.0f}-{high_bpm:.0f} BPM)"
         else:
             range_text = "the safe range"
+        doing = {
+            "exercise": "during exercise",
+            "recovery": "just after exercise",
+        }.get(self.activity, "at rest")
         return (
-            f"heart rate about {self.hr_bpm:.0f} BPM at rest, "
+            f"heart rate about {self.hr_bpm:.0f} BPM {doing}, "
             f"outside {range_text} for {self.seconds_abnormal:.0f} s"
         )

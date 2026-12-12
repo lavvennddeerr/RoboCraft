@@ -69,10 +69,14 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(set(statuses(results)), {"normal"})
         self.assertEqual(results[0][1].reason, "moving")
 
-    def test_timer_starts_when_the_wrist_stops_not_when_exercise_started(self):
-        results = run(EmergencyDetector(), [(120, EXERCISE), (60, HIGH_AT_REST)])
+    def test_after_exercise_the_exercise_limits_last_3_minutes_then_the_timer_starts(self):
+        # Last moving window at t=118, so the exercise limits apply until 118 + 180 = 298;
+        # 150 BPM at rest is then outside the resting range and needs 30 s more.
+        results = run(EmergencyDetector(), [(120, EXERCISE), (300, HIGH_AT_REST)])
         alerts = [t for t, d in results if d.status == "alert"]
-        self.assertEqual(alerts, [120 + 30])
+        self.assertEqual(alerts, [118 + 180 + 30])
+        self.assertEqual({d.reason for t, d in results if 120 <= t < 298}, {"recovering"})
+        self.assertEqual({d.activity for t, d in results if 120 <= t < 298}, {"recovery"})
 
     def test_short_jolt_does_not_hide_a_real_problem(self):
         parts = [(14, HIGH_AT_REST), (4, EXERCISE), (20, HIGH_AT_REST)]
@@ -142,13 +146,13 @@ class DetectorTests(unittest.TestCase):
         first = run(detector, [(40, HIGH_AT_REST)])
         self.assertIn("alert", statuses(first))
         detector.dismiss()
-        later = run(detector, [(600, HIGH_AT_REST)], offset=42)
+        later = run(detector, [(1000, HIGH_AT_REST)], offset=42)
         alerts = [t for t, d in later if d.status == "alert"]
-        # quiet until 40 + 300 s, then a fresh 30 s of persistence is needed.
+        # quiet until 38 + 600 s (10 minutes), then a fresh 30 s of persistence is needed.
         self.assertEqual(len(alerts), 1)
-        self.assertGreaterEqual(alerts[0], 38 + 300 + 30)
+        self.assertGreaterEqual(alerts[0], 38 + 600 + 30)
         self.assertEqual(
-            {d.reason for t, d in later if t < 38 + 300}, {"snoozed"}
+            {d.reason for t, d in later if t < 38 + 600}, {"snoozed"}
         )
 
     def test_readings_out_of_order_are_rejected(self):
@@ -253,6 +257,144 @@ class CustomizedPatientProfileTests(unittest.TestCase):
             PatientProfile(rest_min_bpm=130.0, rest_max_bpm=120.0)
         with self.assertRaises(ValueError):
             PatientProfile(rest_min_bpm=-5.0, rest_max_bpm=120.0)
+
+
+def alert_times(results):
+    return [t for t, d in results if d.status == "alert"]
+
+
+def moving(hr):
+    return {**EXERCISE, "hr_bpm": hr}
+
+
+def resting(hr):
+    return {**REST, "hr_bpm": hr}
+
+
+class ExerciseLimitTests(unittest.TestCase):
+    """While moving the exercise limits (50-180 BPM) apply instead of "anything goes"."""
+
+    def test_defaults_are_50_and_180(self):
+        self.assertEqual(EmergencyDetector().exercise_range(), (50.0, 180.0))
+
+    def test_pulse_inside_the_exercise_limits_is_normal(self):
+        for hr in (55, 120, 175):
+            with self.subTest(hr=hr):
+                results = run(EmergencyDetector(), [(600, moving(hr))])
+                self.assertEqual(set(statuses(results)), {"normal"})
+                self.assertEqual({d.activity for _, d in results}, {"exercise"})
+
+    def test_too_fast_while_moving_alerts_after_30_s(self):
+        results = run(EmergencyDetector(), [(60, moving(195))])
+        self.assertEqual(alert_times(results), [30])
+        alert = next(d for _, d in results if d.status == "alert")
+        self.assertEqual(alert.activity, "exercise")
+        self.assertIn("exercise", alert.message)
+
+    def test_too_slow_while_moving_alerts_after_30_s(self):
+        self.assertEqual(alert_times(run(EmergencyDetector(), [(60, moving(40))])), [30])
+
+    def test_a_short_spike_while_moving_does_not_alert(self):
+        parts = [(60, moving(150)), (10, moving(195)), (60, moving(150))]
+        self.assertNotIn("alert", statuses(run(EmergencyDetector(), parts)))
+
+    def test_unclear_pulse_while_moving_never_alerts(self):
+        noisy = {**moving(200), "concentration": 0.05}
+        self.assertNotIn("alert", statuses(run(EmergencyDetector(), [(120, noisy)])))
+
+    def test_range_for_each_activity(self):
+        detector = EmergencyDetector()
+        self.assertEqual(detector.range_for("rest"), (40.0, 120.0))
+        self.assertEqual(detector.range_for("exercise"), (50.0, 180.0))
+        self.assertEqual(detector.range_for("recovery"), (50.0, 180.0))
+
+    def test_exercise_limits_must_be_increasing(self):
+        with self.assertRaises(ValueError):
+            DetectorConfig(exercise_low_hr_bpm=180, exercise_high_hr_bpm=50)
+
+
+class RecoveryTests(unittest.TestCase):
+    """For 3 minutes after lasting exercise the exercise limits still apply."""
+
+    def test_high_pulse_after_exercise_is_normal_for_3_minutes(self):
+        results = run(EmergencyDetector(), [(120, EXERCISE), (170, HIGH_AT_REST)])
+        self.assertEqual(set(statuses(results)), {"normal"})
+
+    def test_too_fast_even_for_exercise_during_recovery_still_alerts(self):
+        results = run(EmergencyDetector(), [(120, EXERCISE), (60, resting(195))])
+        self.assertEqual(alert_times(results), [120 + 30])
+        self.assertEqual(results[-1][1].activity, "recovery")
+
+    def test_after_recovery_the_resting_range_applies_again(self):
+        results = run(EmergencyDetector(), [(120, EXERCISE), (400, REST)])
+        self.assertEqual(results[-1][1].activity, "rest")
+        self.assertEqual(results[-1][1].reason, "within_range")
+
+    def test_short_movement_does_not_start_recovery(self):
+        # 30 s of movement is not exercise: a fast pulse at rest afterwards alerts after 30 s.
+        results = run(EmergencyDetector(), [(30, EXERCISE), (60, HIGH_AT_REST)])
+        self.assertEqual(alert_times(results), [30 + 30])
+        self.assertEqual(results[-1][1].activity, "rest")
+
+    def test_one_minute_of_exercise_counts(self):
+        # 30 moving windows (t=0..58) are one minute of exercise: recovery until 58 + 180.
+        results = run(EmergencyDetector(), [(60, EXERCISE), (240, HIGH_AT_REST)])
+        self.assertEqual(alert_times(results), [58 + 180 + 30])
+
+    def test_short_pauses_do_not_break_an_exercise_stretch(self):
+        # 40 s moving, a 6 s pause, 40 s moving: 86 s of exercise, so recovery follows.
+        parts = [(40, EXERCISE), (6, resting(150)), (40, EXERCISE), (100, HIGH_AT_REST)]
+        self.assertNotIn("alert", statuses(run(EmergencyDetector(), parts)))
+
+    def test_rest_check_switch_off_always_uses_the_resting_range(self):
+        config = DetectorConfig(persist_seconds=0, require_rest=False)
+        results = run(EmergencyDetector(config), [(120, EXERCISE)])
+        self.assertEqual(results[0][1].status, "alert")
+        self.assertEqual(results[0][1].activity, "rest")
+
+
+class ImOkQuietTimeTests(unittest.TestCase):
+    """After "I'm OK": quiet for 10 minutes, unless the pulse goes 20 BPM further out."""
+
+    def alerted_then_dismissed(self, hr):
+        detector = EmergencyDetector()
+        results = run(detector, [(40, resting(hr))])
+        self.assertIn("alert", statuses(results))
+        detector.dismiss()
+        return detector
+
+    def test_quiet_for_10_minutes_at_the_same_pulse(self):
+        detector = self.alerted_then_dismissed(150)
+        later = run(detector, [(590, resting(150))], offset=40)
+        self.assertEqual({d.reason for _, d in later}, {"snoozed"})
+
+    def test_less_than_20_bpm_further_stays_quiet(self):
+        detector = self.alerted_then_dismissed(150)  # 30 BPM above 120
+        later = run(detector, [(300, resting(169))], offset=40)  # 49 above: 19 further
+        self.assertNotIn("alert", statuses(later))
+
+    def test_20_bpm_further_out_asks_again_after_30_s(self):
+        detector = self.alerted_then_dismissed(150)
+        later = run(detector, [(60, resting(170))], offset=40)  # 50 above: 20 further
+        self.assertEqual(alert_times(later), [40 + 30])
+
+    def test_works_for_a_slow_pulse_too(self):
+        detector = self.alerted_then_dismissed(35)  # 5 below 40
+        self.assertNotIn("alert", statuses(run(detector, [(100, resting(30))], offset=40)))
+        detector = self.alerted_then_dismissed(35)
+        self.assertEqual(alert_times(run(detector, [(60, resting(15))], offset=40)), [70])
+
+    def test_quiet_time_ends_after_10_minutes(self):
+        detector = self.alerted_then_dismissed(150)
+        later = run(detector, [(700, resting(150))], offset=40)
+        # dismissed at t=38: quiet until 638, then 30 s to confirm
+        self.assertEqual(alert_times(later), [638 + 30])
+
+    def test_reset_after_a_help_request_has_no_quiet_time(self):
+        detector = self.alerted_then_dismissed(150)
+        detector.reset()  # what the simulator does when the case was not "I'm OK"
+        self.assertEqual(alert_times(run(detector, [(60, resting(150))], offset=40)), [70])
+
 
 if __name__ == "__main__":
     unittest.main()            

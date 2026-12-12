@@ -234,13 +234,16 @@ class SimulatorFixTests(unittest.TestCase):
 
     def test_out_of_range_calibration_readings_are_skipped_not_errors(self):
         with tempfile.TemporaryDirectory() as folder:
-            runtime = self.make_runtime(folder, bpm=170.0)
+            # A long persistence time, so this test sees the calibration and not the alert
+            # (detection keeps running during calibration: 170 BPM at rest is "watching").
+            detector = EmergencyDetector(DetectorConfig(persist_seconds=600))
+            runtime = self.make_runtime(folder, bpm=170.0, detector=detector)
             runtime.select_mode("patient")
             for window in self.windows(3):
                 snapshot = runtime.process_window(window)
         self.assertEqual(snapshot["calibration"]["skipped"], 3)
         self.assertEqual(snapshot["calibration"]["count"], 0)
-        self.assertEqual(snapshot["phase"], "calibrating")
+        self.assertEqual(snapshot["phase"], "watching")
 
     def test_dismissal_keeps_the_patient_profile_and_starts_cooldown(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -269,9 +272,13 @@ class SimulatorFixTests(unittest.TestCase):
     def test_jury_rejects_baselines_calibration_cannot_learn(self):
         with tempfile.TemporaryDirectory() as folder:
             runtime = self.make_runtime(folder, bpm=74.0)
-            with self.assertRaisesRegex(ValueError, "between 40 and 150"):
-                runtime.assess("patient", 210, 200)
-            self.assertEqual(runtime.assess("patient", 160, 150)["verdict"], "normal")
+            # calibration never learns a resting rate outside 40-120 BPM
+            for baseline in (200, 150, 113, 47):
+                with self.assertRaisesRegex(ValueError, "between 48 and 112"):
+                    runtime.assess("patient", 100, baseline)
+            for baseline in (48, 112):
+                self.assertEqual(runtime.assess("patient", baseline, baseline)["verdict"], "normal")
+            self.assertEqual(runtime.assess("patient", 130, 112)["verdict"], "high")
 
     def test_env_patient_limits_are_used_in_normal_mode(self):
         settings = Settings(

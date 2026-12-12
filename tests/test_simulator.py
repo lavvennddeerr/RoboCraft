@@ -128,6 +128,54 @@ class SimulatorRuntimeTests(unittest.TestCase):
             snapshot["profile"]["rest_max_bpm"],
         ))
 
+    def feed(self, runtime, bpm, movement, count, start, step=2):
+        snapshot = None
+        for index in range(count):
+            snapshot = runtime.process_window(
+                make_window(
+                    bpm, movement, seed=index,
+                    timestamp=(start + timedelta(seconds=index * step)).isoformat(),
+                )
+            )
+        return snapshot
+
+    def test_calibration_keeps_detecting_and_never_learns_a_dangerous_rate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime, _, _ = self.make_runtime(folder)
+            runtime.select_mode("patient")
+            self.feed(runtime, 150, 0.01, 2, datetime.now(timezone.utc))
+            snapshot = self.wait_for(runtime, "wearer_check")
+            calibration = snapshot["calibration"]
+        self.assertEqual(calibration["count"], 0)  # 150 BPM at rest was not learned
+        self.assertGreater(calibration["skipped"], 0)
+        self.assertFalse(calibration["converged"])
+        self.assertIsNone(snapshot["profile"])
+
+    def test_calibration_does_not_learn_from_exercise_or_the_recovery_after_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime, _, _ = self.make_runtime(folder)
+            runtime.select_mode("patient")
+            start = datetime.now(timezone.utc)
+            during = self.feed(runtime, 74, 0.6, 40, start)  # 80 s of exercise
+            after = self.feed(runtime, 74, 0.01, 10, start + timedelta(seconds=82))  # recovery
+        self.assertEqual(during["phase"], "calibrating")
+        self.assertEqual(during["calibration"]["count"], 0)
+        self.assertEqual(after["phase"], "calibrating")
+        self.assertEqual(after["calibration"]["count"], 0)
+
+    def test_an_exercise_alert_carries_the_exercise_limits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime, _, _ = self.make_runtime(folder)
+            runtime.detector.config = DetectorConfig(
+                persist_seconds=2, exercise_low_hr_bpm=50, exercise_high_hr_bpm=90
+            )
+            self.feed(runtime, 140, 0.6, 3, datetime.now(timezone.utc))
+            self.wait_for(runtime, "wearer_check")
+            alert = runtime._alert_info
+        self.assertEqual(alert.activity, "exercise")
+        self.assertEqual(alert.safe_range, (50, 90))
+        self.assertIn("during exercise", alert.describe())
+
     def test_local_api_exposes_state_and_mode_selection(self):
         with tempfile.TemporaryDirectory() as folder:
             runtime, _, _ = self.make_runtime(folder)

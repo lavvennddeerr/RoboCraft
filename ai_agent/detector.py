@@ -3,12 +3,20 @@
 One heart-rate estimate is not enough: the estimate can be wrong (movement, loose strap, no
 skin contact), and a high pulse is normal during exercise. So the detector asks four things:
 1. Is the signal clear enough to trust?     No  -> "remeasure" (never an alert).
-2. Is the wrist at rest?                   No  -> a fast pulse is expected (exercise).
-3. Is the pulse outside the safe range?     No  -> "normal".
-4. Has it stayed that way for a while?      No  -> "watching". Yes -> "alert".
+2. What is the wearer doing? The accelerometer decides:
+   - "exercise": the wrist is moving                 -> exercise limits (50-180 BPM)
+   - "recovery": up to 3 min after real exercise     -> still the exercise limits
+   - "rest":     otherwise                           -> resting range (40-120 BPM, or the patient's)
+3. Is the pulse outside the limits for that activity?   No  -> "normal".
+4. Has it stayed that way for a while?                   No  -> "watching". Yes -> "alert".
+
+Only movement that lasts (min_exercise_seconds) counts as exercise for the recovery time, so a
+short jolt of the arm cannot hide a real problem at rest for 3 minutes.
 
 An "alert" starts the agent's countdown. The detector then stays latched ("alert_open") until
-dismiss() is called, so one emergency does not create a stream of alerts.
+dismiss() is called, so one emergency does not create a stream of alerts. After the wearer says
+"I'm OK" (dismiss), it stays quiet for cooldown_seconds, unless the pulse moves a further
+snooze_break_bpm out of range.
 
 This is a prototype rule set, not a clinically validated device. Run
     python -m ai_agent.detector
@@ -34,6 +42,12 @@ MESSAGES = {
     "alert": "Heart rate stayed outside the safe range while at rest.",
     "alert_open": "An alert is already open.",
 }
+# Wording for windows judged with the exercise limits (moving, or recovering after exercise).
+EXERCISE_MESSAGES = {
+    "watching": "Unusual heart rate for exercise. Checking whether it continues.",
+    "alert": "Heart rate stayed outside the safe range for exercise.",
+}
+ACTIVITIES = ("rest", "exercise", "recovery")
 
 
 @dataclass(frozen=True)
@@ -42,12 +56,24 @@ class DetectorConfig:
     # value on purpose, to cut false alarms. This is our design choice, not a medical rule.
     high_hr_bpm: float = 120.0
     low_hr_bpm: float = 40.0
+    # Limits while the wrist is moving, and while recovering after exercise. Team design choice.
+    exercise_low_hr_bpm: float = 50.0
+    exercise_high_hr_bpm: float = 180.0
+    # After exercise stops, the exercise limits stay for this long (the pulse comes down slowly).
+    recovery_seconds: float = 180.0
+    # Movement must last this long to count as exercise for the recovery time; a short jolt of
+    # the arm (or getting up) must not switch a real problem at rest to the wider exercise
+    # limits. Measured from the first to the last moving window, so 1 min of exercise in 2 s
+    # windows spans 58 s: 45 s keeps a minute of exercise counted with room to spare.
+    min_exercise_seconds: float = 45.0
     # How long the pulse must stay abnormal. 30 s keeps a demo short. Apple's own watch example
     # waits until the wearer has been inactive for 10 minutes, which is far fewer false alarms.
     persist_seconds: float = 30.0
     gap_seconds: float = 20.0  # unreadable windows shorter than this do not restart the timer
     signal_lost_seconds: float = 60.0
-    cooldown_seconds: float = 300.0  # after a dismissed alert, stay quiet this long
+    cooldown_seconds: float = 600.0  # after "I'm OK" (dismissed alert), stay quiet this long
+    # ...unless the pulse goes this much further out of range than when the alert was dismissed.
+    snooze_break_bpm: float = 20.0
     # Switches used only to measure what each check is worth (see evaluate_detector.py).
     require_rest: bool = True
     require_quality: bool = True
@@ -57,7 +83,12 @@ class DetectorConfig:
     def __post_init__(self) -> None:
         if not self.low_hr_bpm < self.high_hr_bpm:
             raise ValueError("low_hr_bpm must be below high_hr_bpm")
-        for name in ("persist_seconds", "gap_seconds", "signal_lost_seconds", "cooldown_seconds"):
+        if not self.exercise_low_hr_bpm < self.exercise_high_hr_bpm:
+            raise ValueError("exercise_low_hr_bpm must be below exercise_high_hr_bpm")
+        for name in (
+            "persist_seconds", "gap_seconds", "signal_lost_seconds", "cooldown_seconds",
+            "snooze_break_bpm", "recovery_seconds", "min_exercise_seconds",
+        ):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")
 
@@ -83,6 +114,13 @@ class Decision:
     message: str  # text that may be shown to the wearer
     hr_bpm: float
     seconds_abnormal: float = 0.0
+    activity: str = "rest"  # one of ACTIVITIES: which limits this window was judged by
+
+
+def _excess(hr: float, limits: tuple[float, float]) -> float:
+    """How far the pulse is outside (low, high), in BPM; 0 when inside."""
+    low, high = limits
+    return max(hr - high, low - hr, 0.0)
 
 
 class EmergencyDetector:
@@ -101,6 +139,13 @@ class EmergencyDetector:
             return (self.profile.rest_min_bpm, self.profile.rest_max_bpm)
         return (self.config.low_hr_bpm, self.config.high_hr_bpm)
 
+    def exercise_range(self) -> tuple[float, float]:
+        return (self.config.exercise_low_hr_bpm, self.config.exercise_high_hr_bpm)
+
+    def range_for(self, activity: str) -> tuple[float, float]:
+        """The limits used for an activity: resting range at rest, exercise limits otherwise."""
+        return self.active_range() if activity == "rest" else self.exercise_range()
+
     def active_persist_seconds(self) -> float:
         if self.profile is not None and self.profile.persist_seconds is not None:
             return self.profile.persist_seconds
@@ -114,19 +159,42 @@ class EmergencyDetector:
         self._readable_since: datetime | None = None
         self._open = False
         self._quiet_until: datetime | None = None
+        self._snooze_excess = 0.0  # how far out of range the pulse was when "I'm OK" was said
+        self._last_excess = 0.0  # how far out of range the latest clear reading was
         self._last_time: datetime | None = None
+        self._moving_since: datetime | None = None  # start of the current stretch of movement
+        self._last_moving: datetime | None = None
+        self._recovery_until: datetime | None = None  # exercise limits apply until then
+        self.activity = "rest"  # activity of the latest reading with a clear signal
 
     def dismiss(self, now: datetime | None = None) -> None:
-        """Close the open alert (the wearer said "I'm fine", or the case ended).
+        """Close the open alert because the wearer said "I'm OK".
 
-        Stays quiet for cooldown_seconds, so a person who just exercised is not asked again at once.
+        Stays quiet for cooldown_seconds, so a person who is fine is not asked again and again,
+        unless the pulse moves snooze_break_bpm further out of range than it was at that moment.
+        (A case where help was requested is closed with reset() instead: no quiet time.)
         """
         now = now or self._last_time
         self._open = False
         self._since = self._last_abnormal = self._unreadable_since = self._readable_since = None
+        self._snooze_excess = self._last_excess
         self._quiet_until = (
             now + timedelta(seconds=self.config.cooldown_seconds) if now else None
         )
+
+    def _track_activity(self, time: datetime, moving: bool) -> str:
+        """Which limits apply now: moving -> "exercise"; shortly after lasting exercise ->
+        "recovery"; otherwise "rest". Short pauses (under gap_seconds) do not end a stretch."""
+        if moving:
+            if self._last_moving is None or (time - self._last_moving).total_seconds() > self.config.gap_seconds:
+                self._moving_since = time
+            self._last_moving = time
+            if (time - self._moving_since).total_seconds() >= self.config.min_exercise_seconds:
+                self._recovery_until = time + timedelta(seconds=self.config.recovery_seconds)
+            return "exercise"
+        if self._recovery_until is not None and time < self._recovery_until:
+            return "recovery"
+        return "rest"
 
     def update(self, reading: Reading) -> Decision:
         if self._last_time is not None and reading.time < self._last_time:
@@ -134,14 +202,22 @@ class EmergencyDetector:
         self._last_time = reading.time
         hr = reading.hr_bpm
 
-        if self._open:
-            return self._decision("alert_open", "alert_open", hr)
-
         quality = assess(reading.movement_g, reading.concentration, self.config.limits)
         if not self.config.require_quality and quality.reason == "no_clear_pulse":
             quality = replace(quality, reliable=True, reason="ok")
         if not math.isfinite(hr):
             quality = replace(quality, reliable=False, reason="invalid_values")
+
+        if quality.reliable:
+            # The movement is real even when the case is open: keep track of the activity.
+            if self.config.require_rest:
+                self.activity = self._track_activity(reading.time, not quality.at_rest)
+            else:
+                self.activity = "rest"  # switch for evaluate_detector: resting range always
+            self._last_excess = _excess(hr, self.range_for(self.activity))
+
+        if self._open:
+            return self._decision("alert_open", "alert_open", hr, activity=self.activity)
 
         if not quality.reliable:
             self._readable_since = None
@@ -157,26 +233,32 @@ class EmergencyDetector:
             elif (reading.time - self._unreadable_since).total_seconds() >= self.config.signal_lost_seconds:
                 lost_label = True
 
-        decision = self._judge(reading, quality)
+        decision = self._judge(reading)
         if lost_label and decision.status == "normal":
-            return self._decision("signal_lost", "no_clear_pulse", hr)
+            return self._decision("signal_lost", "no_clear_pulse", hr, activity=self.activity)
         return decision
 
-    def _judge(self, reading: Reading, quality) -> Decision:
+    def _judge(self, reading: Reading) -> Decision:
         """Decide for a window whose signal is clear enough to use."""
         hr = reading.hr_bpm
-        low_hr, high_hr = self.active_range()
-        outside = hr > high_hr or hr < low_hr
-        if not outside:
+        activity = self.activity
+        excess = self._last_excess
+        if excess <= 0:
+            if activity == "exercise":
+                # A fast pulse while moving is expected. Do not restart a resting-problem timer:
+                # a short jolt of the arm must not hide a problem that continues at rest.
+                return self._decision("normal", "moving", hr, activity=activity)
             self._since = self._last_abnormal = None
-            return self._decision("normal", "within_range", hr)
+            reason = "recovering" if activity == "recovery" else "within_range"
+            return self._decision("normal", reason, hr, activity=activity)
 
-        if self.config.require_rest and not quality.at_rest:
-            return self._decision("normal", "moving", hr)
-
-        if self._quiet_until is not None and reading.time < self._quiet_until:
+        if (
+            self._quiet_until is not None
+            and reading.time < self._quiet_until
+            and excess < self._snooze_excess + self.config.snooze_break_bpm
+        ):
             self._since = self._last_abnormal = None
-            return self._decision("normal", "snoozed", hr)
+            return self._decision("normal", "snoozed", hr, activity=activity)
 
         gap = (
             (reading.time - self._last_abnormal).total_seconds()
@@ -191,18 +273,23 @@ class EmergencyDetector:
         persist_seconds = self.active_persist_seconds()
         if seconds >= persist_seconds:
             self._open = True
-            return self._decision("alert", "persistent_abnormal_hr", hr, seconds)
-        return self._decision("watching", "abnormal_hr", hr, seconds)
+            return self._decision("alert", "persistent_abnormal_hr", hr, seconds, activity)
+        return self._decision("watching", "abnormal_hr", hr, seconds, activity)
 
     def _unreadable(self, time: datetime, reason: str, hr: float) -> Decision:
         if self._unreadable_since is None:
             self._unreadable_since = time
         lost = (time - self._unreadable_since).total_seconds() >= self.config.signal_lost_seconds
-        return self._decision("signal_lost" if lost else "remeasure", reason, hr)
+        return self._decision("signal_lost" if lost else "remeasure", reason, hr, activity=self.activity)
 
     @staticmethod
-    def _decision(status: str, reason: str, hr: float, seconds: float = 0.0) -> Decision:
-        return Decision(status, reason, MESSAGES[status], hr, seconds)
+    def _decision(
+        status: str, reason: str, hr: float, seconds: float = 0.0, activity: str = "rest"
+    ) -> Decision:
+        message = MESSAGES[status]
+        if activity != "rest":
+            message = EXERCISE_MESSAGES.get(status, message)
+        return Decision(status, reason, message, hr, seconds, activity)
 
 
 def reading_from_window(window: SensorWindow, estimator) -> Reading:
@@ -223,7 +310,7 @@ DEMO_SCENARIOS = {
     "exercise (fast pulse, moving)": [(120, "exercise")],
     "10 s spike at rest, then normal": [(10, "high_hr_at_rest"), (60, "rest")],
     "fast pulse at rest, keeps going": [(60, "high_hr_at_rest")],
-    "exercise, then stops, pulse stays high": [(60, "exercise"), (60, "high_hr_at_rest")],
+    "exercise, then stops, pulse stays high": [(60, "exercise"), (240, "high_hr_at_rest")],
     "watch gets no pulse": [(90, "no_signal")],
 }
 STEP_SECONDS = 2  # a new window every 2 s, like the replayed recordings

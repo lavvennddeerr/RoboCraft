@@ -30,8 +30,8 @@ class ReplayTests(unittest.TestCase):
 
     def test_fast_pulse_alerts_after_30_s_then_again_after_the_quiet_period(self):
         alerts = replay(table(600), np.full(600, 150.0), DetectorConfig())
-        # 30 s to confirm, dismissed, 300 s quiet, then another 30 s to confirm.
-        self.assertEqual(alerts, [15, 180, 345, 510])
+        # 30 s to confirm, dismissed, 600 s (300 windows) quiet, then another 30 s to confirm.
+        self.assertEqual(alerts, [15, 330])
 
     def test_without_checks_one_bad_estimate_alerts(self):
         estimates = np.full(100, 72.0)
