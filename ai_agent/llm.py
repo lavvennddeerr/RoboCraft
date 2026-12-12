@@ -151,6 +151,13 @@ class TriageAssistant:
                 "deterministic fallback",
                 self._warning,
             )
+        # With the model on, only this strict rule can dismiss: a short, plain "I'm fine" with
+        # nothing that could be a symptom, a negation, a doubt or a request. The model would
+        # escalate even that; and when it says "dismiss" for anything else, help is asked for.
+        if self._clearly_fine(cleaned):
+            return ResponseInterpretation(
+                "dismiss", "wearer clearly said they are fine", "clear reply rule"
+            )
 
         answer, warning = self._query(
             "Classify the wearer's text for a smartwatch alert. Return JSON with exactly "
@@ -179,13 +186,10 @@ class TriageAssistant:
                 fallback_intent, fallback_reason, "deterministic fallback", warning
             )
 
-        if intent == "dismiss":
-            safe_intent, safe_reason = self._classify_without_model(cleaned)
-            if safe_intent != "dismiss":
-                return ResponseInterpretation(
-                    "need_help", "response was not an explicit safe dismissal", "safety rule"
-                )
-            return ResponseInterpretation("dismiss", safe_reason, "local model")
+        if intent == "dismiss":  # never enough on its own: the reply was not a clear "I'm fine"
+            return ResponseInterpretation(
+                "need_help", "response was not an explicit safe dismissal", "safety rule"
+            )
         return ResponseInterpretation("need_help", "wearer requested help or was unclear", "local model")
 
     def briefing(
@@ -456,6 +460,56 @@ class TriageAssistant:
         "انا بخير", "انا منيح", "انا كويس", "انا تمام", "قراءة خاطئة", "قراءة غلط",
         "انذار خاطئ", "انذار كاذب",
     )
+
+    # A reply counts as clearly fine only if it has one of these phrases ...
+    _CLEARLY_FINE_PHRASES = (
+        "i am fine", "im fine", "i am ok", "im ok", "i am okay", "im okay", "i am good",
+        "im good", "i am alright", "im alright", "i am all right", "im all right",
+        "i feel fine", "i feel ok", "i feel okay", "i feel good", "all good", "i am safe",
+        "im safe",
+        "بخير", "انا منيح", "انا منيحة", "انا كويس", "انا كويسة", "انا تمام", "انا مرتاح",
+        "انا مرتاحة",
+    )
+    # ... and every other word is one of these: being fine, exercise, a wrong reading, thanks.
+    # A word not listed (a symptom, "maybe", "but", "help", a number ...) keeps the old path.
+    _CLEARLY_FINE_WORDS = frozenset(
+        {
+            "i", "im", "am", "fine", "ok", "okay", "good", "alright", "all", "right", "safe",
+            "feel", "totally", "completely", "really", "now", "everything", "is", "its", "it",
+            "just", "only", "was", "been", "have", "had", "and", "so", "the", "a", "an", "my",
+            "up", "out", "at", "on", "in", "to", "from", "for", "with", "this", "that",
+            "climbed", "climbing", "stairs", "ran", "running", "run", "walked", "walking",
+            "exercise", "exercised", "exercising", "workout", "working", "worked", "training",
+            "gym", "jogging", "jogged", "cycling", "sport", "sports", "playing", "football",
+            "false", "wrong", "reading", "alarm", "watch", "loose", "moved", "sensor",
+            "yes", "yeah", "thanks", "thank", "you", "sorry",
+            "انا", "بخير", "منيح", "منيحة", "كويس", "كويسة", "تمام", "مرتاح", "مرتاحة",
+            "الحمدلله", "الحمد", "لله", "والحمدلله", "جدا", "كتير", "تماما", "الان", "هلا",
+            "هلق", "كنت", "كانت", "للتو", "حالا", "صعدت", "طلعت", "الدرج", "درج", "ركضت",
+            "اركض", "بركض", "مشيت", "اتمرن", "بتمرن", "تمرنت", "تمرين", "رياضة", "الرياضة",
+            "النادي", "الجيم", "في", "على", "من", "قراءة", "خاطئة", "خطا", "غلط", "انذار",
+            "كاذب", "الساعة", "مرتخية", "مرخية", "شكرا", "نعم", "اي", "ايوه", "اه",
+        }
+    )
+    _CLEARLY_FINE_MAX_WORDS = 20
+
+    @classmethod
+    def _clearly_fine(cls, text: str) -> bool:
+        """Only a short, plain "I'm fine" with no symptom, negation, doubt or question."""
+        if "?" in text or "؟" in text or cls._mentions_urgent_symptom(text):
+            return False
+        words = cls._words(text)
+        if not words or len(words) > cls._CLEARLY_FINE_MAX_WORDS:
+            return False
+        if any(word in cls._NEGATIONS for word in words):
+            return False
+        for word in words:
+            # Arabic "و" (and) is written joined to the next word: "وانا" = "and I".
+            bare = word[1:] if word.startswith("و") and len(word) > 2 else word
+            if word not in cls._CLEARLY_FINE_WORDS and bare not in cls._CLEARLY_FINE_WORDS:
+                return False
+        padded = f" {' '.join(words)} "
+        return any(f" {phrase} " in padded for phrase in cls._CLEARLY_FINE_PHRASES)
 
     @staticmethod
     def _words(text: str) -> list[str]:

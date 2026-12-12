@@ -178,5 +178,95 @@ class TriageAssistantTests(unittest.TestCase):
         self.assertIn("Personal resting range: 60–90 BPM", result.text)
 
 
+# Typed replies with the local model on. Shared with tests/test_llm_live.py (the real model).
+CLEARLY_FINE = (
+    "I'm fine",
+    "I'm fine, I just climbed the stairs",
+    "I am okay, the watch was loose",
+    "All good, thanks",
+    "أنا بخير",
+    "أنا بخير، صعدت الدرج للتو",
+    "انا منيح والحمدلله",
+    "أنا تمام، قراءة خاطئة",
+)
+NOT_CLEARLY_FINE = (  # symptom, negation, doubt, question, a request, or no "I'm fine" at all
+    "I'm fine but my heart is racing",
+    "I'm fine, just a bit tired",
+    "I think I'm fine",
+    "I'm fine?",
+    "I'm not fine",
+    "I'm fine, call my mom",
+    "I don't feel fine",
+    "أنا بخير بس قلبي يدق بسرعة",
+    "أنا بخير لكن تعبان شوي",
+    "يمكن أنا بخير",
+    "أنا بخير؟",
+    "مش بخير",
+    "انا مش منيح",
+    "أنا بخير، اتصلوا بأمي",
+    "لا أعرف",
+)
+NO_FINE_PHRASE = (  # no "I'm fine": with the model on, the cancel buttons are the way to dismiss
+    "كنت أتمرن",
+    "قراءة خاطئة، الساعة كانت مرتخية",
+    "I was exercising",
+    "I just ran up the stairs",
+)
+
+
+class TypedReplyWithModelTests(unittest.TestCase):
+    """With the model on, a plain "I'm fine" dismisses; everything else keeps the old path."""
+
+    def assistant(self, answer):
+        calls = []
+
+        def transport(*args):
+            calls.append(args)
+            return openai_reply(answer)
+
+        return TriageAssistant(config(), transport), calls
+
+    def test_a_clear_fine_reply_dismisses_even_if_the_model_would_escalate(self):
+        for text in CLEARLY_FINE:
+            with self.subTest(text=text):
+                assistant, calls = self.assistant({"intent": "need_help", "reason": "uncertain"})
+                result = assistant.interpret_response(text, ALERT)
+                self.assertEqual((result.intent, result.source), ("dismiss", "clear reply rule"))
+                self.assertEqual(calls, [])  # decided by the rule, nothing sent to the model
+
+    def test_symptom_negation_doubt_or_question_is_never_dismissed(self):
+        for text in NOT_CLEARLY_FINE:
+            for answer in ({"intent": "dismiss", "reason": "fine"},
+                           {"intent": "need_help", "reason": "uncertain"}):
+                with self.subTest(text=text, model=answer["intent"]):
+                    assistant, _ = self.assistant(answer)
+                    self.assertEqual(assistant.interpret_response(text, ALERT).intent, "need_help")
+
+    def test_replies_without_a_fine_phrase_still_go_to_the_model_and_ask_for_help(self):
+        for text in NO_FINE_PHRASE:
+            with self.subTest(text=text):
+                escalating, calls = self.assistant({"intent": "need_help", "reason": "uncertain"})
+                result = escalating.interpret_response(text, ALERT)
+                self.assertEqual((result.intent, result.source), ("need_help", "local model"))
+                self.assertEqual(len(calls), 1)
+                dismissing, _ = self.assistant({"intent": "dismiss", "reason": "exercise"})
+                result = dismissing.interpret_response(text, ALERT)
+                self.assertEqual((result.intent, result.source), ("need_help", "safety rule"))
+
+    def test_a_clear_fine_reply_is_dismissed_even_if_the_model_is_down(self):
+        def down(*_args):
+            raise TimeoutError()
+
+        result = TriageAssistant(config(), down).interpret_response("أنا بخير", ALERT)
+        self.assertEqual((result.intent, result.source), ("dismiss", "clear reply rule"))
+
+    def test_without_the_model_the_old_rules_still_decide(self):
+        assistant = TriageAssistant(LLMConfig(), lambda *args: self.fail("unexpected call"))
+        for text in CLEARLY_FINE + NO_FINE_PHRASE:
+            with self.subTest(text=text):
+                result = assistant.interpret_response(text, ALERT)
+                self.assertEqual((result.intent, result.source), ("dismiss", "deterministic fallback"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -277,8 +277,16 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 python -m unittest discover -s tests -t .
 ```
 
-The project includes **280 unit tests**; the run ends with `OK`. They need neither internet nor
-Ollama, and they send nothing.
+The project includes **288 unit tests**; the run ends with `OK (skipped=3)`. They need neither
+internet nor Ollama, and they send nothing. The 3 skipped tests check typed replies against the
+real local model; with Ollama running and the LLM settings in `.env`, run them with:
+
+```bash
+LLM_LIVE_TEST=1 python -m unittest tests.test_llm_live -v
+```
+
+In Windows PowerShell, run `$env:LLM_LIVE_TEST="1"` first, then the command without the
+`LLM_LIVE_TEST=1 ` prefix.
 
 ### Run Demonstrations
 
@@ -304,15 +312,25 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 | إعادة ضبط | Back to normal mode and resting data | |
 
 **Wearer replies** during the check-in. The buttons act directly. Typed replies are read by the
-built-in rules or the local LLM, and anything unclear asks for help:
+built-in rules or the local LLM, and anything unclear asks for help.
 
-| Reply | Result |
-|---|---|
-| Button إلغاء: كنت أتمرن or إلغاء: قراءة خاطئة | Alert dismissed; quiet for 10 minutes |
-| Button اطلب المساعدة الآن, or no answer before the countdown ends | Help requested |
-| Typed: `أشعر بدوار وضيق نفس` or `chest pain` | Help requested (symptom safety rule) |
-| Typed: `لا أعرف` | Help requested |
-| Typed: `أنا بخير، صعدت الدرج للتو` or `I'm fine, I just climbed the stairs` | Without the LLM: dismissed. With the LLM: help requested, because the model can only make a reply more urgent, never dismiss on its own |
+With the LLM on, a typed reply dismisses the alert only if it plainly says the wearer is fine (for
+example `أنا بخير`, `انا منيح`, `I'm fine`, `All good`) and has nothing else that could be a
+symptom, a negation, a doubt, a question or a request. It may add exercise or a wrong reading
+(`صعدت الدرج للتو`, `the watch was loose`). This strict rule decides on its own, so the model's
+answer can never dismiss an alert. Every other typed reply asks for help.
+
+| Reply | Without the LLM | With the LLM |
+|---|---|---|
+| Button إلغاء: كنت أتمرن or إلغاء: قراءة خاطئة | Dismissed; quiet for 10 minutes | Same |
+| Button اطلب المساعدة الآن, or no answer before the countdown ends | Help requested | Same |
+| Typed: `أنا بخير، صعدت الدرج للتو` / `I'm fine, I just climbed the stairs` | Dismissed | Dismissed (clear reply rule) |
+| Typed: `أنا تمام، قراءة خاطئة` / `I am okay, the watch was loose` | Dismissed | Dismissed (clear reply rule) |
+| Typed: `أشعر بدوار وضيق نفس` / `chest pain` | Help requested (symptom safety rule) | Same |
+| Typed: `أنا بخير بس قلبي يدق بسرعة` / `I'm fine but my heart is racing` | Help requested | Help requested |
+| Typed: `يمكن أنا بخير` / `I think I'm fine`, `أنا بخير؟` / `I'm fine?` | Help requested | Help requested |
+| Typed: `مش بخير` / `I'm not fine`, `لا أعرف` | Help requested | Help requested |
+| Typed: `كنت أتمرن` / `I was exercising` (no "I'm fine") | Dismissed | Help requested: use the cancel button |
 
 **Jury panel** (لوحة التحكيم, under the controls). It returns at once, with no alert:
 
@@ -440,7 +458,7 @@ Safety and current prototype limits:
 - Optional LLM assistance can tailor the wearer check-in, classify free-text responses, compose
   contact/approval/call briefings, and plan the agent's steps within the code's rules. It is not part
   of the safety-critical detector or baseline learner, and it can never dismiss an alert or allow a
-  call on its own. Without `LLM_API_KEY` and `LLM_MODEL`, or if the local service fails,
+  call on its own: a typed reply is dismissed only by the strict "clearly fine" rule above. Without `LLM_API_KEY` and `LLM_MODEL`, or if the local service fails,
   deterministic safeguards, templates and the fixed plan remain active.
 - For privacy, LLM requests are restricted to loopback endpoints (`localhost`, `127.0.0.1`, or
   `::1`); public OpenAI/Gemini endpoints are deliberately rejected so heart-rate data, precise
