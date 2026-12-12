@@ -9,6 +9,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from ai_agent.detector import DetectorConfig, EmergencyDetector
+from ai_agent.llm import LLMConfig, TriageAssistant
 from ai_agent.models import Hospital, Location
 from ai_agent.settings import Settings
 from ai_agent.simulator import SimulatorRuntime, build_handler
@@ -265,6 +266,146 @@ class SimulatorRuntimeTests(unittest.TestCase):
         self.assertEqual(updated["location"]["source"], "browser_gps")
         self.assertEqual(updated["location"]["lat"], 31.95)
         self.assertEqual(changed["phase"], "calibrating")
+
+
+class ContextAssistant:
+    """Stands in for the local model when it reads the situation: always the same verdict."""
+
+    enabled = True
+
+    def __init__(self, verdict="watch_quietly"):
+        self.verdict = verdict
+        self.prompts = []
+
+    def ask_json(self, system, prompt):
+        self.prompts.append(prompt)
+        facts = json.loads(prompt)
+        explained = (
+            "light_movement" if facts["state"] == "light_movement"
+            else "signal_doubt" if facts["signal_doubt"] != "none" else "nothing"
+        )
+        return {"state": facts["state"], "explained_by": explained, "verdict": self.verdict, "reason": "test"}
+
+    def status(self):
+        return {"enabled": True, "provider": "test", "mode": "local model", "warning": None}
+
+
+class ContextScenarioTests(unittest.TestCase):
+    """One run per scenario button for the facts the LLM reads (generated windows, 2 s apart)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.estimator = HeartRateEstimator()
+
+    def runtime(self, folder, assistant=None):
+        return SimulatorRuntime(
+            settings=Settings(countdown_seconds=300, approval_seconds=5),
+            estimator=self.estimator, finder=FixedFinder(), sms=DryRunSmsSender(),
+            caller=DryRunCaller(), log_path=Path(folder) / "cases.jsonl",
+            assistant=assistant or ContextAssistant(),
+        )
+
+    def play(self, steps, assistant=None, limit=300):
+        """steps: [(seconds, bpm, movement_g)]; bpm 0 = no pulse. Returns (check time, snapshot)."""
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = self.runtime(folder, assistant)
+            start, t, seed = datetime.now(timezone.utc), 0, 0
+            for seconds, bpm, movement in steps:
+                for _ in range(0, seconds, 2):
+                    bpm_now = bpm(t) if callable(bpm) else bpm
+                    window = make_window(bpm_now, movement, seed=seed, timestamp=(start + timedelta(seconds=t)).isoformat())
+                    snapshot = runtime.process_window(window)
+                    if snapshot["phase"] in ("wearer_check", "processing"):
+                        return t, snapshot, runtime
+                    time.sleep(0.003)  # let the background judge answer
+                    t, seed = t + 2, seed + 1
+                    if t > limit:
+                        return None, snapshot, runtime
+            return None, snapshot, runtime
+
+    def test_light_movement_can_be_watched_quietly_for_30_s_more(self):
+        checked, snapshot, _ = self.play([(20, 72, 0.01), (120, 130, 0.07)])
+        facts, judgement = snapshot["context"]["facts"], snapshot["context"]["judgement"]
+        self.assertEqual(facts["state"], "light_movement")
+        self.assertEqual((judgement["verdict"], judgement["source"]), ("watch_quietly", "llm"))
+        self.assertGreaterEqual(checked, 20 + 60)  # 30 s + 30 s quietly
+        self.assertLessEqual(checked, 20 + 70)
+
+    def test_without_the_model_the_check_comes_at_30_s(self):
+        checked, snapshot, runtime = self.play([(20, 72, 0.01), (120, 130, 0.07)], TriageAssistant(LLMConfig()))
+        self.assertIsNone(runtime.detector.judge)
+        self.assertEqual(snapshot["context"]["judge"], "code")
+        self.assertLessEqual(checked, 20 + 40)
+
+    def test_normal_recovery_after_exercise_is_never_checked(self):
+        cooling = lambda t: max(75, 150 - (t - 60) * 1.2)  # noqa: E731 - drops ~70 BPM in a minute
+        checked, snapshot, _ = self.play([(60, 150, 0.6), (120, cooling, 0.01)])
+        self.assertIsNone(checked)
+        self.assertEqual(snapshot["context"]["facts"]["recovery"], "coming_down")
+
+    def test_a_pulse_that_stays_high_after_exercise_is_checked_by_code(self):
+        checked, snapshot, _ = self.play([(60, 150, 0.6), (200, 150, 0.01)])
+        judgement = snapshot["context"]["judgement"]
+        self.assertEqual((judgement["verdict"], judgement["source"]), ("check_now", "code rule"))
+        self.assertIn("not coming down", judgement["reason"])
+        self.assertLessEqual(checked, 60 + 60 + 40)
+
+    def test_a_pulse_rising_fast_at_rest_is_checked_by_code(self):
+        rising = lambda t: 100 + 22 * t / 60  # noqa: E731
+        checked, snapshot, _ = self.play([(200, rising, 0.01)])
+        self.assertIn("rising fast", snapshot["context"]["judgement"]["reason"])
+        first_abnormal = (120 - 100) * 60 / 22
+        self.assertLessEqual(checked, first_abnormal + 40)
+
+    def test_a_loose_strap_gives_signal_doubt(self):
+        steps = [(20, 72, 0.01)] + [(4, 130, 0.01), (2, 0, 0.01)] * 20
+        checked, snapshot, _ = self.play(steps)
+        self.assertIn(snapshot["context"]["facts"]["signal_doubt"], ("some", "high"))
+        self.assertEqual(snapshot["context"]["judgement"]["verdict"], "watch_quietly")
+        self.assertIsNotNone(checked)
+
+    def test_repeated_episodes_are_checked_by_code(self):
+        spikes = [(10, 130, 0.01), (26, 72, 0.01)] * 3
+        checked, snapshot, _ = self.play([(20, 72, 0.01), *spikes, (60, 130, 0.01)])
+        self.assertGreaterEqual(snapshot["context"]["facts"]["episodes_last_hour"], 3)
+        self.assertEqual(snapshot["context"]["judgement"]["source"], "code rule")
+        self.assertIsNotNone(checked)
+
+    def test_the_model_never_sees_personal_data(self):
+        assistant = ContextAssistant()
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = self.runtime(folder, assistant)
+            runtime.settings = Settings(countdown_seconds=300, wearer_name="Huda")
+            start = datetime.now(timezone.utc)
+            for i in range(30):
+                runtime.process_window(
+                    make_window(130, 0.07, seed=i, timestamp=(start + timedelta(seconds=2 * i)).isoformat()),
+                    Location(31.9539, 35.9106, "browser_gps"),
+                )
+                time.sleep(0.003)
+        self.assertTrue(assistant.prompts)
+        for prompt in assistant.prompts:
+            for private in ("Huda", "31.95", "35.91"):
+                self.assertNotIn(private, prompt)
+
+    def test_context_judge_can_be_switched_off(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"CONTEXT_JUDGE": "off"}), tempfile.TemporaryDirectory() as folder:
+            self.assertIsNone(self.runtime(folder).detector.judge)
+
+    def test_closing_a_case_keeps_the_episode_count_but_reset_clears_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = self.runtime(folder)
+            start = datetime.now(timezone.utc)
+            for i, bpm in enumerate([130] * 5 + [72] * 15):
+                runtime.process_window(make_window(bpm, 0.01, seed=i, timestamp=(start + timedelta(seconds=2 * i)).isoformat()))
+            self.assertEqual(runtime.snapshot()["context"]["facts"]["episodes_last_hour"], 1)
+            runtime.clear_case()
+            self.assertEqual(runtime.detector.context.episodes(start + timedelta(seconds=40)), 1)
+            runtime.reset()
+            self.assertEqual(runtime.detector.context.episodes(start + timedelta(seconds=40)), 0)
 
 
 if __name__ == "__main__":

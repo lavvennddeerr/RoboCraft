@@ -42,6 +42,7 @@ from ai_agent.models import (
     haversine_km,
 )
 from ai_agent.ntfy_approval import POLL_SECONDS, NtfyApprovalRequest
+from ai_agent.context import BackgroundJudge
 from ai_agent.planner import GOAL, make_planner
 from ai_agent.settings import Settings, load_settings
 from ai_agent.tools import (
@@ -276,6 +277,14 @@ class SimulatorRuntime:
         self.detector.profile = self._base_profile
         self.log_path = log_path
         self.assistant = assistant or TriageAssistant()
+        # With the local model, it reads the situation's facts before the wearer is checked and
+        # may say "watch quietly" (30 s more at most; code rules first). CONTEXT_JUDGE=off: never.
+        if (
+            self.detector.judge is None
+            and self.assistant.enabled
+            and os.environ.get("CONTEXT_JUDGE", "").strip().lower() != "off"
+        ):
+            self.detector.judge = BackgroundJudge(self.assistant)
 
         self._condition = threading.Condition(threading.RLock())
         self._mode = "normal"
@@ -410,7 +419,7 @@ class SimulatorRuntime:
                 self.detector.dismiss()
             else:
                 profile = self.detector.profile
-                self.detector.reset()
+                self.detector.reset(keep_history=True)  # the episode count spans cases
                 self.detector.profile = profile
             self._phase = (
                 "calibrating" if self._mode == "patient" and self._profile is None else "normal"
@@ -767,6 +776,13 @@ class SimulatorRuntime:
                     "source": self.settings.location.source,
                 },
                 "llm": self.assistant.status(),
+                "context": {
+                    "judge": "llm" if self.detector.judge is not None else "code",
+                    "facts": self.detector.facts.to_dict() if self.detector.facts else None,
+                    "judgement": (
+                        self.detector.judgement.to_dict() if self.detector.judgement else None
+                    ),
+                },
                 "agent": self._agent_trace,
                 "response_interpretation": {
                     "source": self._response_source,
@@ -1070,6 +1086,12 @@ def main() -> None:
         "Agent planner: "
         + ("local LLM picks each step from the allowed actions (fixed plan as fallback)"
            if planner == "llm" else "fixed plan"),
+        flush=True,
+    )
+    print(
+        "Before checking the wearer: "
+        + ("local LLM reads the facts and may watch quietly for 30 s (code rules first)"
+           if runtime.detector.judge is not None else "code rules only, check at 30 s"),
         flush=True,
     )
     if isinstance(runtime.sms, ContactAlertSender):

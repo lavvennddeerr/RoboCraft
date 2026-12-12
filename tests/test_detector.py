@@ -70,9 +70,10 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(results[0][1].reason, "moving")
 
     def test_after_exercise_the_exercise_limits_last_3_minutes_then_the_timer_starts(self):
-        # Last moving window at t=118, so the exercise limits apply until 118 + 180 = 298;
-        # 150 BPM at rest is then outside the resting range and needs 30 s more.
-        results = run(EmergencyDetector(), [(120, EXERCISE), (300, HIGH_AT_REST)])
+        # Last moving window at t=118, so the exercise limits apply until 118 + 180 = 298 (the
+        # pulse comes down as expected); 130 BPM at rest is then outside the resting range and
+        # needs 30 s more.
+        results = run(EmergencyDetector(), [(120, EXERCISE), *cooling(), (240, resting(130))])
         alerts = [t for t, d in results if d.status == "alert"]
         self.assertEqual(alerts, [118 + 180 + 30])
         self.assertEqual({d.reason for t, d in results if 120 <= t < 298}, {"recovering"})
@@ -271,6 +272,13 @@ def resting(hr):
     return {**REST, "hr_bpm": hr}
 
 
+def cooling(start=150.0, end=130.0, seconds=60):
+    """After exercise: the pulse at rest comes down from start to end over seconds (2 s steps).
+    150 -> 130 in a minute is a 20 BPM drop, more than the 12 BPM expected."""
+    steps = seconds // 2
+    return [(2, resting(start - (start - end) * (i + 1) / steps)) for i in range(steps)]
+
+
 class ExerciseLimitTests(unittest.TestCase):
     """While moving the exercise limits (50-180 BPM) apply instead of "anything goes"."""
 
@@ -317,7 +325,7 @@ class RecoveryTests(unittest.TestCase):
     """For 3 minutes after lasting exercise the exercise limits still apply."""
 
     def test_high_pulse_after_exercise_is_normal_for_3_minutes(self):
-        results = run(EmergencyDetector(), [(120, EXERCISE), (170, HIGH_AT_REST)])
+        results = run(EmergencyDetector(), [(120, EXERCISE), *cooling(), (110, resting(130))])
         self.assertEqual(set(statuses(results)), {"normal"})
 
     def test_too_fast_even_for_exercise_during_recovery_still_alerts(self):
@@ -338,13 +346,30 @@ class RecoveryTests(unittest.TestCase):
 
     def test_one_minute_of_exercise_counts(self):
         # 30 moving windows (t=0..58) are one minute of exercise: recovery until 58 + 180.
-        results = run(EmergencyDetector(), [(60, EXERCISE), (240, HIGH_AT_REST)])
+        results = run(EmergencyDetector(), [(60, EXERCISE), *cooling(), (180, resting(130))])
         self.assertEqual(alert_times(results), [58 + 180 + 30])
 
     def test_short_pauses_do_not_break_an_exercise_stretch(self):
         # 40 s moving, a 6 s pause, 40 s moving: 86 s of exercise, so recovery follows.
-        parts = [(40, EXERCISE), (6, resting(150)), (40, EXERCISE), (100, HIGH_AT_REST)]
+        parts = [(40, EXERCISE), (6, resting(150)), (40, EXERCISE), *cooling(), (40, resting(130))]
         self.assertNotIn("alert", statuses(run(EmergencyDetector(), parts)))
+
+    def test_a_pulse_that_does_not_come_down_after_exercise_is_checked(self):
+        # Exercise ends at t=118; one minute later (t=180) the pulse has not dropped 12 BPM, so
+        # the resting range applies again and the usual 30 s follow.
+        results = run(EmergencyDetector(), [(120, EXERCISE), (120, HIGH_AT_REST)])
+        self.assertEqual(alert_times(results), [180 + 30])
+        self.assertEqual(results[-1][1].activity, "recovery")
+
+    def test_a_pulse_that_comes_down_too_slowly_is_checked(self):
+        # 150 -> 142 in the first minute: only 8 BPM.
+        parts = [(120, EXERCISE), *cooling(150, 142), (60, resting(142))]
+        self.assertEqual(alert_times(run(EmergencyDetector(), parts)), [180 + 30])
+
+    def test_the_recovery_check_can_be_switched_off(self):
+        config = DetectorConfig(check_recovery=False)
+        results = run(EmergencyDetector(config), [(120, EXERCISE), (300, HIGH_AT_REST)])
+        self.assertEqual(alert_times(results), [118 + 180 + 30])
 
     def test_rest_check_switch_off_always_uses_the_resting_range(self):
         config = DetectorConfig(persist_seconds=0, require_rest=False)

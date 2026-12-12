@@ -11,7 +11,14 @@ skin contact), and a high pulse is normal during exercise. So the detector asks 
 4. Has it stayed that way for a while?                   No  -> "watching". Yes -> "alert".
 
 Only movement that lasts (min_exercise_seconds) counts as exercise for the recovery time, so a
-short jolt of the arm cannot hide a real problem at rest for 3 minutes.
+short jolt of the arm cannot hide a real problem at rest for 3 minutes. And the exercise limits
+last only while the pulse comes down as expected: one minute after exercise it must have dropped
+at least 12 BPM, or the resting range applies again (see context.py).
+
+With a judge (the local LLM, see context.py), the detector hands it the facts about the
+situation a few seconds before it would check on the wearer. "watch_quietly" delays the check
+by at most hold_seconds; code overrides it when a reliable reading is far outside the limits or
+getting worse.
 
 An "alert" starts the agent's countdown. The detector then stays latched ("alert_open") until
 dismiss() is called, so one emergency does not create a stream of alerts. After the wearer says
@@ -28,6 +35,7 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
+from ai_agent.context import ContextFacts, ContextTracker, Judgement, final_judgement
 from ai_agent.models import PatientProfile
 from data_processing.features import features_from_window
 from data_processing.signal_quality import QualityLimits, assess, inputs_from_features
@@ -66,6 +74,12 @@ class DetectorConfig:
     # limits. Measured from the first to the last moving window, so 1 min of exercise in 2 s
     # windows spans 58 s: 45 s keeps a minute of exercise counted with room to spare.
     min_exercise_seconds: float = 45.0
+    # After exercise the pulse must come down (context.py); if not, the resting range applies.
+    check_recovery: bool = True
+    # With a judge: ask it this long before the check is due, and let "watch_quietly" delay the
+    # check by at most hold_seconds (one more persist period).
+    ask_ahead_seconds: float = 6.0
+    hold_seconds: float = 30.0
     # How long the pulse must stay abnormal. 30 s keeps a demo short. Apple's own watch example
     # waits until the wearer has been inactive for 10 minutes, which is far fewer false alarms.
     persist_seconds: float = 30.0
@@ -88,6 +102,7 @@ class DetectorConfig:
         for name in (
             "persist_seconds", "gap_seconds", "signal_lost_seconds", "cooldown_seconds",
             "snooze_break_bpm", "recovery_seconds", "min_exercise_seconds",
+            "ask_ahead_seconds", "hold_seconds",
         ):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")
@@ -128,9 +143,12 @@ class EmergencyDetector:
         self,
         config: DetectorConfig = DetectorConfig(),
         profile: PatientProfile | None = None,
+        judge=None,
     ) -> None:
         self.config = config
         self.profile = profile if profile is not None else config.patient_profile
+        # judge(facts, episode) -> Judgement or None (pending). None: no judge, check at 30 s.
+        self.judge = judge
         self.reset()
 
     def active_range(self) -> tuple[float, float]:
@@ -151,8 +169,14 @@ class EmergencyDetector:
             return self.profile.persist_seconds
         return self.config.persist_seconds
 
-    def reset(self) -> None:
-        """Forget everything (new session)."""
+    def reset(self, keep_history: bool = False) -> None:
+        """Forget everything (new session). keep_history keeps the last hour of readings (for
+        the episode count and trends) when only a finished case is closed."""
+        if not keep_history or not hasattr(self, "context"):
+            self.context = ContextTracker()
+        self.facts: ContextFacts | None = None  # facts for the latest window
+        self.judgement: Judgement | None = None  # what decided the latest episode
+        self._judged_episode: datetime | None = None
         self._since: datetime | None = None  # start of the current abnormal stretch
         self._last_abnormal: datetime | None = None
         self._unreadable_since: datetime | None = None
@@ -165,6 +189,7 @@ class EmergencyDetector:
         self._moving_since: datetime | None = None  # start of the current stretch of movement
         self._last_moving: datetime | None = None
         self._recovery_until: datetime | None = None  # exercise limits apply until then
+        self._limits = self.active_range()
         self.activity = "rest"  # activity of the latest reading with a clear signal
 
     def dismiss(self, now: datetime | None = None) -> None:
@@ -214,7 +239,21 @@ class EmergencyDetector:
                 self.activity = self._track_activity(reading.time, not quality.at_rest)
             else:
                 self.activity = "rest"  # switch for evaluate_detector: resting range always
-            self._last_excess = _excess(hr, self.range_for(self.activity))
+            self.context.add(reading.time, hr, reading.movement_g, self.activity)
+            self._limits = self.range_for(self.activity)
+            if (
+                self.activity == "recovery"
+                and self.config.check_recovery
+                and self.context.recovery(reading.time)[0] == "not_coming_down"
+            ):
+                self._limits = self.active_range()  # the pulse is not coming down: resting range
+            self._last_excess = _excess(hr, self._limits)
+        else:
+            self.context.add(reading.time, None, reading.movement_g, self.activity)
+        self.facts = self.context.facts(
+            reading.time, self.activity, self._limits,
+            self._last_excess if quality.reliable else 0.0, self._since,
+        )
 
         if self._open:
             return self._decision("alert_open", "alert_open", hr, activity=self.activity)
@@ -268,13 +307,41 @@ class EmergencyDetector:
         if self._since is None or gap > self.config.gap_seconds:
             self._since = reading.time
         self._last_abnormal = reading.time
+        self.context.note_abnormal(reading.time)
+        self.facts = self.context.facts(reading.time, activity, self._limits, excess, self._since)
 
         seconds = (reading.time - self._since).total_seconds()
         persist_seconds = self.active_persist_seconds()
+        hold = False
+        if seconds >= persist_seconds - self.config.ask_ahead_seconds:
+            hold = self._watch_quietly()
         if seconds >= persist_seconds:
+            if hold and seconds < persist_seconds + self.config.hold_seconds:
+                return self._decision("watching", "watching_quietly", hr, seconds, activity)
             self._open = True
             return self._decision("alert", "persistent_abnormal_hr", hr, seconds, activity)
         return self._decision("watching", "abnormal_hr", hr, seconds, activity)
+
+    def _watch_quietly(self) -> bool:
+        """Ask the judge about this episode; True when it may still be watched quietly.
+
+        The code rules are checked again at every window, so a pulse that goes far outside the
+        limits or gets worse while being watched quietly is checked at once."""
+        facts = self.facts
+        if self.judge is None:
+            self.judgement = final_judgement(facts, None)
+            return False
+        try:
+            answer = self.judge(facts, self._since)
+        except Exception:
+            answer = Judgement(facts.state, "check_now", "LLM fallback: judge failed", "fallback")
+        decided = final_judgement(facts, answer)
+        if decided is None:  # the answer is not ready yet: wait, within hold_seconds
+            return True
+        if self._judged_episode != self._since or decided.source == "code rule" or self.judgement is None:
+            self.judgement = decided
+            self._judged_episode = self._since
+        return decided.verdict == "watch_quietly"
 
     def _unreadable(self, time: datetime, reason: str, hr: float) -> Decision:
         if self._unreadable_since is None:

@@ -27,6 +27,10 @@ The system consists of four main components:
 - Evaluates sensor windows over time.
 - Manages detection states: `normal`, `watching`, `remeasure`, `signal_lost`, `alert`, `alert_open`, and `snoozed`.
 - Uses the accelerometer to pick rest or exercise limits (see the safety notes below).
+- Computes facts about the situation (`ai_agent/context.py`): still, light movement, exercise or
+  recovery; whether the pulse comes down after exercise; how fast it rises at rest; doubt about
+  the signal; episodes in the last hour. With the local LLM, the model reads them together just
+  before the wearer would be checked (see Reading the situation below).
 - Supports personalized resting heart-rate ranges and persistence settings through `PatientProfile`,
   learned automatically in patient mode (`ai_agent/calibration.py`).
 
@@ -66,6 +70,7 @@ Live-Guard-AI/
 │   ├── approval.py
 │   ├── calibration.py
 │   ├── check_tools.py
+│   ├── context.py
 │   ├── demo.py
 │   ├── detector.py
 │   ├── evaluate_detector.py
@@ -213,8 +218,8 @@ If it is still blocked, use Docker (Option A), which is not affected.
 
 ### Optional: local LLM (Ollama + qwen2.5:3b)
 
-The LLM writes the wearer check-in and the briefings, reads the wearer's typed reply, and plans the
-agent's steps within the code's rules. It runs only on this computer: the app refuses any LLM
+The LLM writes the wearer check-in and the briefings, reads the wearer's typed reply, reads the
+situation just before the wearer is checked, and plans the agent's steps within the code's rules. It runs only on this computer: the app refuses any LLM
 address that is not `127.0.0.1`/`localhost`, so health data and location never leave it.
 
 1. Install Ollama from <https://ollama.com/download> (Windows and macOS installer; Linux:
@@ -266,6 +271,7 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 | `SIMULATOR_ENABLE_NTFY`, `NTFY_TOPIC` | Opt in to public ntfy.sh test notifications |
 | `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS` | Optional **local** model (loopback only, timeout up to 10 s); see Optional: local LLM |
 | `AGENT_PLANNER` | `fixed` to use the fixed plan even when the LLM is configured |
+| `CONTEXT_JUDGE` | `off` to keep the LLM out of reading the situation (always check at 30 s) |
 | `TWILIO_*` (including `TWILIO_VOICE_ALERTS`), `TEST_PHONE_NUMBER`, `HOSPITAL_TEST_NUMBER` | SMS and call to the emergency contact; real call to the team phone that plays the hospital (see Twilio setup) |
 
 > Keep your `.env` file private. Never commit API credentials, tokens, or personal information.
@@ -277,9 +283,10 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 python -m unittest discover -s tests -t .
 ```
 
-The project includes **290 unit tests**; the run ends with `OK (skipped=3)`. They need neither
-internet nor Ollama, and they send nothing. The 3 skipped tests check typed replies against the
-real local model; with Ollama running and the LLM settings in `.env`, run them with:
+The project includes **335 unit tests**; the run ends with `OK (skipped=5)`. They need neither
+internet nor Ollama, and they send nothing. The 5 skipped tests check typed replies and the
+situation reading against the real local model; with Ollama running and the LLM settings in
+`.env`, run them with:
 
 ```bash
 LLM_LIVE_TEST=1 python -m unittest tests.test_llm_live -v
@@ -310,6 +317,20 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 | نبض مرتفع مستمر أثناء الراحة | 135–172 BPM, no movement | Alert after about 30–40 s, then a 30 s check-in on the watch |
 | محاكاة نبض خطر (on the watch) or the side (SOS) button | Same as the row above | Same as the row above |
 | إعادة ضبط | Back to normal mode and resting data | |
+
+**Reading the situation** (the six buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
+الحالة** next to the watch shows the facts the code computes and, when an episode reaches the
+check, what decided it: the LLM, the code rules (قواعد الكود), or the safe fallback (بديل آمن).
+Times are from the moment the pulse goes outside the limits.
+
+| Button | What it generates | Expected result |
+|---|---|---|
+| حركة خفيفة ونبض فوق الحد قليلاً | 127–133 BPM, light arm movement (under the 0.10 g "moving" line) | With the LLM: usually "watch quietly" (light movement explains it), check at about 60 s. Without: check at 30 s |
+| تمرين ثم تعافٍ طبيعي | 1 min of hard exercise, then rest | No check; the panel shows the pulse coming down as expected |
+| تمرين ثم نبض لا ينخفض | 1 min of hard exercise, then the pulse stays at about 145–150 at rest | Code rule "not coming down after exercise": check 1 min after exercise stops, plus 30 s |
+| نبض يرتفع بسرعة أثناء السكون | Still; from about 100 BPM rising 18–25 BPM per minute | Code rule "rising fast at rest": check at 30 s, never watched quietly |
+| الساعة مرتخية (شك في الإشارة) | 127–133 BPM, still; the pulse is lost for 6–8 s now and then | Signal doubt shown; the LLM may watch quietly (check at about 60 s) or check now |
+| نوبات متكررة | Three short spikes over the limit (14 s each), then it stays over | Episode count rises; on the 4th episode, code rule "4 episodes in the last hour": check at 30 s |
 
 **Wearer replies** during the check-in. The buttons act directly. A typed reply dismisses the
 alert only if it plainly says the wearer is fine (for example `أنا بخير`, `انا منيح`, `I'm fine`,
@@ -361,8 +382,9 @@ The usual resting BPM must be between 48 and 112.
 7. Press **إغلاق الحالة**. Then press **تمرين رياضي** for a minute: the heart rate is just as high,
    but no alert, because the wearer is moving.
 
-Run the exercise case after the alert case, or press **إعادة ضبط** in between: for 3 minutes after
-exercise the exercise limits still apply, so a high resting rate then alerts only above 180 BPM.
+Run the exercise case after the alert case, or press **إعادة ضبط** in between: right after exercise
+the exercise limits still apply, so a high resting rate is checked only once it is clear that the
+pulse is not coming down (about 1.5 minutes after exercise stops).
 
 ---
 
@@ -470,7 +492,21 @@ Safety and current prototype limits:
 - The accelerometer decides which limits apply. At rest: the resting range (40–120 BPM, or the
   patient's). While moving: the exercise limits (50–180 BPM). For 3 minutes after exercise that
   lasted at least 45 s, the exercise limits still apply while the pulse comes down; a short jolt
-  of the arm does not count. Either way the pulse must stay outside the limits for 30 s.
+  of the arm does not count. One minute after exercise the pulse must have dropped at least
+  12 BPM, or the resting range applies again. Either way the pulse must stay outside the limits
+  for 30 s.
+- **Reading the situation.** Six seconds before the wearer would be checked, the local LLM gets
+  the facts the code computed (state, recovery after exercise, rise rate at rest, signal doubt,
+  episodes in the last hour; numbers and labels only, no personal data). It answers with the
+  state it understood, what explains the reading (light movement, signal doubt, or nothing),
+  "watch quietly" or "check now", and a reason. "Watch quietly" delays the check by at most
+  30 s, and stands only if the facts confirm the explanation. The code checks at once, whatever
+  the LLM says, when a reliable reading is 20 BPM or more outside the limits, rises 10 BPM per
+  minute or more at rest, does not come down after exercise, or is the 3rd episode or more in
+  the last hour; and when the model misreads the state, gives no valid answer, or is down.
+  These rules are checked again at every window while watching quietly. Without the LLM the
+  wearer is checked at 30 s, as before. `qwen2.5:3b` follows this only roughly; when it is
+  unsure it mostly says "check now", the safe side.
 - In patient mode the detector keeps running with the default limits while calibrating. Only
   clear resting windows that those limits call normal are learned (not during or just after
   exercise), and a resting rate outside 40–120 BPM is never learned: such readings are skipped.

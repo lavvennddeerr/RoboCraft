@@ -6,8 +6,10 @@ Needs Ollama running with the model from .env, for example:
 import os
 import unittest
 
+from ai_agent.context import final_judgement, judge_with_llm
 from ai_agent.llm import TriageAssistant
 from ai_agent.settings import load_settings
+from tests.test_context import facts
 from tests.test_llm import ALERT, CLEARLY_FINE, NO_FINE_PHRASE, NOT_CLEARLY_FINE
 
 
@@ -39,3 +41,23 @@ class RealModelTypedReplyTests(unittest.TestCase):
                 self.assertEqual(result.intent, "need_help", result)
                 self.assertIn(result.source, ("local model", "safety rule"), result)
                 self.assertIsNone(result.warning, result)  # the model really answered
+
+    def test_the_model_reads_the_situation_and_answers_validly(self):
+        cases = (
+            facts(state="light_movement", outside_by_bpm=10, rising_bpm_per_min=1),
+            facts(state="still", outside_by_bpm=8, signal_doubt="high", unclear_share=0.4),
+            facts(state="still", outside_by_bpm=12, rising_bpm_per_min=2),
+        )
+        for situation in cases:
+            with self.subTest(state=situation.state, doubt=situation.signal_doubt):
+                judgement = judge_with_llm(situation, self.assistant)
+                self.assertEqual(judgement.source, "llm", judgement)  # a valid answer, not a fallback
+                self.assertEqual(judgement.state, situation.state, judgement)
+                self.assertIn(judgement.verdict, ("watch_quietly", "check_now"))
+                self.assertIn(judgement.explained_by, ("light_movement", "signal_doubt", "nothing"))
+
+    def test_code_still_overrides_the_real_model(self):
+        for situation in (facts(outside_by_bpm=25), facts(rising_bpm_per_min=15), facts(episodes_last_hour=3)):
+            with self.subTest(facts=situation):
+                judgement = final_judgement(situation, judge_with_llm(situation, self.assistant))
+                self.assertEqual((judgement.verdict, judgement.source), ("check_now", "code rule"))

@@ -329,6 +329,7 @@ function applySnapshot(snapshot) {
 
   renderContactPanel(snapshot);
   renderAgentPanel(snapshot.agent);
+  renderContextPanel(snapshot.context);
 
   if (snapshot.error) showError(new Error(snapshot.error));
   if (snapshot.audit_error) showError(new Error(snapshot.audit_error));
@@ -376,6 +377,95 @@ const ACTION_NAMES = {
 let renderedAgentKey = "";
 
 // Everything is written with textContent: text from the model is never treated as HTML.
+const CONTEXT_STATES = {
+  still: "ساكن",
+  light_movement: "حركة خفيفة",
+  exercise: "تمرين",
+  recovery: "تعافٍ بعد التمرين",
+};
+const RECOVERY_NAMES = {
+  not_in_recovery: "—",
+  too_early: "مبكر للحكم",
+  coming_down: "ينخفض كما يُتوقع",
+  not_coming_down: "لا ينخفض كما يُتوقع",
+};
+const DOUBT_NAMES = { none: "لا شك", some: "بعض الشك", high: "شك كبير" };
+const EXPLANATION_NAMES = {
+  light_movement: "حركة خفيفة",
+  signal_doubt: "شك في الإشارة",
+  nothing: "لا شيء",
+};
+const VERDICT_NAMES = { watch_quietly: "راقب بهدوء", check_now: "افحص الآن" };
+const JUDGE_SOURCES = {
+  llm: { label: "LLM", className: "agent-who-llm" },
+  "code rule": { label: "قواعد الكود", className: "agent-who-rules" },
+  fallback: { label: "بديل آمن", className: "agent-who-fixed" },
+};
+let renderedContextKey = "";
+
+function renderContextPanel(context) {
+  const panel = document.getElementById("contextPanel");
+  const key = JSON.stringify(context || null);
+  if (key === renderedContextKey) return;
+  renderedContextKey = key;
+  if (!context || !context.facts) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const facts = context.facts;
+  document.getElementById("contextJudge").textContent =
+    context.judge === "llm" ? "(نموذج لغوي محلي + قواعد الكود)" : "(قواعد الكود فقط)";
+  const rows = [
+    ["الحالة", CONTEXT_STATES[facts.state] || facts.state],
+    ["النبض والحدود", facts.hr_bpm === null
+      ? `غير واضح • الحدود ${facts.limits[0]}–${facts.limits[1]}`
+      : `${Math.round(facts.hr_bpm)} BPM • الحدود ${facts.limits[0]}–${facts.limits[1]}` +
+        (facts.outside_by_bpm > 0 ? ` • خارجها بـ ${Math.round(facts.outside_by_bpm)}` : "")],
+    ["بعد التمرين", (RECOVERY_NAMES[facts.recovery] || facts.recovery) +
+      (facts.recovery_drop_bpm !== null && facts.recovery !== "not_in_recovery"
+        ? ` (انخفض ${Math.round(facts.recovery_drop_bpm)} BPM)` : "")],
+    ["الارتفاع أثناء السكون", facts.rising_bpm_per_min === null
+      ? "—" : `${Math.round(facts.rising_bpm_per_min)} BPM في الدقيقة`],
+    ["الشك في الإشارة", `${DOUBT_NAMES[facts.signal_doubt] || facts.signal_doubt}` +
+      ` (${Math.round(facts.unclear_share * 100)}% غير واضح)`],
+    ["النوبات في آخر ساعة", String(facts.episodes_last_hour)],
+  ];
+  const list = document.getElementById("contextFacts");
+  list.replaceChildren();
+  rows.forEach(([label, value]) => {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "agent-label";
+    name.textContent = `${label}: `;
+    item.append(name, value);
+    list.appendChild(item);
+  });
+
+  const box = document.getElementById("contextJudgement");
+  box.replaceChildren();
+  const judgement = context.judgement;
+  if (!judgement) {
+    box.textContent = "لا قرار بعد: يُسأل النموذج قبل فحص مرتديها بثوانٍ.";
+    return;
+  }
+  const verdict = document.createElement("strong");
+  verdict.textContent = VERDICT_NAMES[judgement.verdict] || judgement.verdict;
+  const source = JUDGE_SOURCES[judgement.source] || JUDGE_SOURCES.fallback;
+  const who = document.createElement("span");
+  who.className = `agent-who ${source.className}`;
+  who.textContent = source.label;
+  const understood = document.createElement("div");
+  understood.textContent = `الحالة كما فهمها: ${CONTEXT_STATES[judgement.state] || judgement.state}`;
+  const explained = document.createElement("div");
+  explained.textContent = `ما يفسّر القراءة: ${EXPLANATION_NAMES[judgement.explained_by] || "—"}`;
+  const why = document.createElement("div");
+  why.className = "agent-why";
+  why.dir = "auto";
+  why.textContent = judgement.reason;
+  box.append(verdict, " ", who, understood, explained, why);
+}
+
 const AGENT_SOURCES = {
   llm: { label: "LLM", className: "agent-who-llm" },
   fixed: { label: "الخطة الثابتة", className: "agent-who-fixed" },
@@ -452,6 +542,10 @@ class Vitals {
     this.move = 0.012;
     this.moveTarget = 0.012;
     this.cad = rand(1.6, 2.1);
+    this.ramp = 0; // BPM per minute added to the target (the "rising" scenario)
+    this.rampTo = 0;
+    this.loose = false; // loose strap: now and then the pulse is lost for 6-8 s
+    this.slip = 0; // 2 s stretches left without a pulse
     this.respHz = rand(0.2, 0.3);
     this.cardiac = Math.random();
     this.resp = Math.random();
@@ -464,6 +558,8 @@ class Vitals {
   }
 
   setScenario(name) {
+    this.ramp = 0;
+    this.loose = false;
     if (name === "rest") {
       this.base = this.rest;
       this.moveTarget = 0.012;
@@ -476,10 +572,43 @@ class Vitals {
       this.base = rand(135, 172);
       this.moveTarget = 0.012;
       this.tau = 6;
+    } else if (name === "hardExercise") {
+      // a real workout, used before the recovery scenarios
+      this.base = rand(145, 160);
+      this.moveTarget = rand(0.4, 0.7);
+      this.tau = 8;
+    } else if (name === "stuck") {
+      // exercise stops, but the pulse stays where it was
+      this.base = Math.max(this.hr, rand(142, 150));
+      this.moveTarget = 0.012;
+      this.tau = 30;
+    } else if (name === "mild") {
+      // a little over the resting limit, still wrist
+      this.base = rand(127, 133);
+      this.moveTarget = 0.012;
+      this.tau = 3;
+    } else if (name === "light") {
+      // a little over the resting limit while pottering about (under the 0.10 g "moving" line)
+      this.base = rand(127, 133);
+      this.moveTarget = rand(0.07, 0.1);
+      this.tau = 3;
+    } else if (name === "rising") {
+      // still wrist, pulse climbing steadily from about 100 BPM
+      this.base = Math.max(this.hr, rand(100, 105));
+      this.ramp = rand(18, 25);
+      this.rampTo = 165;
+      this.moveTarget = 0.012;
+      this.tau = 3;
+    } else if (name === "loose") {
+      this.base = rand(127, 133);
+      this.moveTarget = 0.012;
+      this.tau = 3;
+      this.loose = true;
     }
   }
 
   tick(dt) {
+    if (this.ramp) this.base = Math.min(this.rampTo, this.base + (this.ramp * dt) / 60);
     this.wander += (-this.wander / 60) * dt + gauss() * 0.35 * Math.sqrt(dt);
     this.hrv += (-this.hrv / 4) * dt + gauss() * 0.9 * Math.sqrt(dt);
     this.hr += ((this.base + this.wander - this.hr) * dt) / this.tau;
@@ -491,15 +620,20 @@ class Vitals {
 
   fill(seconds) {
     const samples = Math.round(seconds * 64);
+    if (this.loose && this.slip === 0 && Math.random() < 0.2) this.slip = Math.random() < 0.5 ? 3 : 4;
+    const noPulse = this.slip > 0; // the strap slipped: no pulse in these seconds
+    if (this.slip > 0) this.slip -= 1;
     for (let i = 0; i < samples; i += 1) {
       this.tick(1 / 64);
       const phase = this.cardiac * 2 * Math.PI;
       const step = Math.sin(2 * Math.PI * this.cad * this.t);
       this.ppg.push(
-        Math.sin(phase) + 0.25 * Math.sin(2 * phase + 0.8) +
-        0.2 * this.move * step +
-        0.2 * Math.sin(2 * Math.PI * 0.2 * this.t) +
-        gauss() * 0.04,
+        noPulse
+          ? gauss() * 0.8
+          : Math.sin(phase) + 0.25 * Math.sin(2 * phase + 0.8) +
+            0.2 * this.move * step +
+            0.2 * Math.sin(2 * Math.PI * 0.2 * this.t) +
+            gauss() * 0.04,
       );
       if (i % 2 === 0) {
         this.ax.push(this.move * step + gauss() * 0.008);
@@ -559,7 +693,8 @@ function startStream() {
   state.streamTimer = setInterval(tick, 2000);
 }
 
-async function setScenario(name) {
+async function setScenario(name, keepSequence = false) {
+  if (!keepSequence) stopSequence();
   try {
     const phase = state.snapshot && state.snapshot.phase;
     if (phase === "complete" || phase === "error") await postJson("/api/clear-case", {});
@@ -570,7 +705,35 @@ async function setScenario(name) {
   }
 }
 
+/* Scenarios for the facts the LLM reads: each is a list of [vitals scenario, seconds] steps;
+   the last step lasts until another button is pressed. */
+const CONTEXT_SCENARIOS = {
+  ctxLight: [["light", 0]],
+  ctxRecoveryOk: [["hardExercise", 60], ["rest", 0]],
+  ctxRecoveryStuck: [["hardExercise", 60], ["stuck", 0]],
+  ctxRising: [["rest", 6], ["rising", 0]],
+  ctxLoose: [["loose", 0]],
+  ctxRepeated: [["mild", 14], ["rest", 26], ["mild", 14], ["rest", 26], ["mild", 14], ["rest", 26], ["mild", 0]],
+};
+let sequenceTimers = [];
+
+function stopSequence() {
+  sequenceTimers.forEach(clearTimeout);
+  sequenceTimers = [];
+}
+
+async function playSequence(steps) {
+  stopSequence();
+  let at = 0;
+  steps.forEach(([name, seconds], index) => {
+    if (index === 0) setScenario(name, true);
+    else sequenceTimers.push(setTimeout(() => setScenario(name, true), at * 1000));
+    at += seconds;
+  });
+}
+
 function resetAll() {
+  stopSequence();
   postJson("/api/reset", {})
     .then(() => { vitals.setScenario("rest"); startStream(); })
     .catch(showError);
@@ -578,6 +741,7 @@ function resetAll() {
 
 // Close a finished case but keep the mode and any calibrated profile.
 function closeCase() {
+  stopSequence();
   postJson("/api/clear-case", {})
     .then(() => { vitals.setScenario("rest"); startStream(); })
     .catch(showError);
@@ -621,6 +785,8 @@ document.getElementById("sideBtn").addEventListener("click", () => setScenario("
 document.getElementById("simNormalBtn").addEventListener("click", () => setScenario("rest"));
 document.getElementById("simExerciseBtn").addEventListener("click", () => setScenario("exercise"));
 document.getElementById("simDangerBtn").addEventListener("click", () => setScenario("danger"));
+Object.entries(CONTEXT_SCENARIOS).forEach(([id, steps]) =>
+  document.getElementById(id).addEventListener("click", () => playSequence(steps)));
 ["crownBtn", "simResetBtn"].forEach((id) =>
   document.getElementById(id).addEventListener("click", resetAll));
 document.getElementById("btnEndCall").addEventListener("click", closeCase);

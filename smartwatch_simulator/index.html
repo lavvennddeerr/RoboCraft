@@ -178,6 +178,16 @@
       <div class="agent-note">الكود يحدد الخطوات المسموحة في كل لحظة: لا اتصال دون موافقة شخص.</div>
     </aside>
 
+    <!-- ما يحسبه الكود عن الحالة، وما فهمه النموذج منها: راقب بهدوء أو افحص الآن -->
+    <aside id="contextPanel" class="agent-panel" hidden>
+      <div class="agent-title">🔎 قراءة الحالة <span id="contextJudge" class="agent-planner"></span></div>
+      <div class="agent-label">ما يحسبه الكود:</div>
+      <ul id="contextFacts" class="agent-plan context-facts"></ul>
+      <div class="agent-label">القرار قبل فحص مرتديها:</div>
+      <div id="contextJudgement" class="context-judgement"></div>
+      <div class="agent-note">"راقب بهدوء" تؤخر الفحص 30 ثانية على الأكثر. الكود يفحص فوراً إذا كانت القراءة الواضحة بعيدة عن الحدود بـ 20 أو أكثر، أو النبض يرتفع 10 في الدقيقة أو أكثر، أو لا ينخفض بعد التمرين، أو تكررت النوبات 3 مرات في الساعة.</div>
+    </aside>
+
     <!-- هذه الأزرار تولّد نوافذ حساسات اصطناعية وترسلها إلى الوكيل الخلفي -->
     <aside class="sim-controls">
       <span class="sim-label">اختر الوضع:</span>
@@ -188,6 +198,13 @@
       <button id="simExerciseBtn" class="ctrl-btn">تمرين رياضي (نبض مرتفع + حركة)</button>
       <button id="simDangerBtn" class="ctrl-btn danger">نبض مرتفع مستمر أثناء الراحة</button>
       <button id="simResetBtn" class="ctrl-btn">إعادة ضبط</button>
+      <span class="sim-label">سيناريوهات قراءة الحالة:</span>
+      <button id="ctxLight" class="ctrl-btn">حركة خفيفة ونبض فوق الحد قليلاً</button>
+      <button id="ctxRecoveryOk" class="ctrl-btn">تمرين ثم تعافٍ طبيعي</button>
+      <button id="ctxRecoveryStuck" class="ctrl-btn danger">تمرين ثم نبض لا ينخفض</button>
+      <button id="ctxRising" class="ctrl-btn danger">نبض يرتفع بسرعة أثناء السكون</button>
+      <button id="ctxLoose" class="ctrl-btn">الساعة مرتخية (شك في الإشارة)</button>
+      <button id="ctxRepeated" class="ctrl-btn danger">نوبات متكررة</button>
       <small class="sim-disclaimer">بيانات مولّدة؛ لا يوجد اتصال بساعة حقيقية. المكالمات تجريبية فقط.</small>
     </aside>
 

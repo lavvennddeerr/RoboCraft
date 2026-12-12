@@ -784,3 +784,12 @@ body {
   font-size: 11px;
   margin-top: 4px;
 }
+
+.context-facts {
+  list-style: none;
+  padding-inline-start: 0;
+}
+.context-judgement {
+  margin: 4px 0 6px;
+  line-height: 1.6;
+}
