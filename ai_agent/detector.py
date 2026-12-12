@@ -175,7 +175,8 @@ class EmergencyDetector:
         if not keep_history or not hasattr(self, "context"):
             self.context = ContextTracker()
         self.facts: ContextFacts | None = None  # facts for the latest window
-        self.judgement: Judgement | None = None  # what decided the latest episode
+        self.judgement: Judgement | None = None  # the latest decision about an episode...
+        self.judgement_facts: ContextFacts | None = None  # ...and the facts it was based on
         self._judged_episode: datetime | None = None
         self._since: datetime | None = None  # start of the current abnormal stretch
         self._last_abnormal: datetime | None = None
@@ -328,20 +329,33 @@ class EmergencyDetector:
         The code rules are checked again at every window, so a pulse that goes far outside the
         limits or gets worse while being watched quietly is checked at once."""
         facts = self.facts
-        if self.judge is None:
-            self.judgement = final_judgement(facts, None)
+        forced = final_judgement(facts, None)  # the code rules alone
+        if forced is not None and facts.side == "below":  # never watched quietly: do not ask
+            self._record(forced, facts)
             return False
-        try:
-            answer = self.judge(facts, self._since)
-        except Exception:
-            answer = Judgement(facts.state, "check_now", "LLM fallback: judge failed", "fallback")
+        answer = None
+        if self.judge is not None:
+            # Asked even while a rule fires: in the background, so the answer is ready if the
+            # rule stops firing before the check is due.
+            try:
+                answer = self.judge(facts, self._since)
+            except Exception:
+                answer = Judgement(facts.state, "check_now", "LLM fallback: judge failed", "fallback")
+        if forced is not None:
+            self._record(forced, facts)
+            return False
+        if self.judge is None:
+            return False
         decided = final_judgement(facts, answer)
         if decided is None:  # the answer is not ready yet: wait, within hold_seconds
             return True
-        if self._judged_episode != self._since or decided.source == "code rule" or self.judgement is None:
-            self.judgement = decided
-            self._judged_episode = self._since
+        self._record(decided, facts)
         return decided.verdict == "watch_quietly"
+
+    def _record(self, judgement: Judgement, facts: ContextFacts) -> None:
+        """Keep the latest decision with the very facts it used (shown on the watch page)."""
+        self.judgement, self.judgement_facts = judgement, facts
+        self._judged_episode = self._since
 
     def _unreadable(self, time: datetime, reason: str, hr: float) -> Decision:
         if self._unreadable_since is None:

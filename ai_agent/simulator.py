@@ -782,6 +782,11 @@ class SimulatorRuntime:
                     "judgement": (
                         self.detector.judgement.to_dict() if self.detector.judgement else None
                     ),
+                    # the facts the judgement above was based on (the live ones move on)
+                    "judgement_facts": (
+                        self.detector.judgement_facts.to_dict()
+                        if self.detector.judgement_facts else None
+                    ),
                 },
                 "agent": self._agent_trace,
                 "response_interpretation": {

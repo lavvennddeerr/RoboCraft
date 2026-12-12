@@ -327,6 +327,9 @@ class ContextScenarioTests(unittest.TestCase):
         checked, snapshot, _ = self.play([(20, 72, 0.01), (120, 130, 0.07)])
         facts, judgement = snapshot["context"]["facts"], snapshot["context"]["judgement"]
         self.assertEqual(facts["state"], "light_movement")
+        used = snapshot["context"]["judgement_facts"]
+        self.assertEqual(used["state"], "light_movement")
+        self.assertIsNone(used["rising_bpm_per_min"])  # light movement: not "rising while still"
         self.assertEqual((judgement["verdict"], judgement["source"]), ("watch_quietly", "llm"))
         self.assertGreaterEqual(checked, 20 + 60)  # 30 s + 30 s quietly
         self.assertLessEqual(checked, 20 + 70)

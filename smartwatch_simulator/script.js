@@ -416,31 +416,7 @@ function renderContextPanel(context) {
   const facts = context.facts;
   document.getElementById("contextJudge").textContent =
     context.judge === "llm" ? "(نموذج لغوي محلي + قواعد الكود)" : "(قواعد الكود فقط)";
-  const rows = [
-    ["الحالة", CONTEXT_STATES[facts.state] || facts.state],
-    ["النبض والحدود", facts.hr_bpm === null
-      ? `غير واضح • الحدود ${facts.limits[0]}–${facts.limits[1]}`
-      : `${Math.round(facts.hr_bpm)} BPM • الحدود ${facts.limits[0]}–${facts.limits[1]}` +
-        (facts.outside_by_bpm > 0 ? ` • خارجها بـ ${Math.round(facts.outside_by_bpm)}` : "")],
-    ["بعد التمرين", (RECOVERY_NAMES[facts.recovery] || facts.recovery) +
-      (facts.recovery_drop_bpm !== null && facts.recovery !== "not_in_recovery"
-        ? ` (انخفض ${Math.round(facts.recovery_drop_bpm)} BPM)` : "")],
-    ["الارتفاع أثناء السكون", facts.rising_bpm_per_min === null
-      ? "—" : `${Math.round(facts.rising_bpm_per_min)} BPM في الدقيقة`],
-    ["الشك في الإشارة", `${DOUBT_NAMES[facts.signal_doubt] || facts.signal_doubt}` +
-      ` (${Math.round(facts.unclear_share * 100)}% غير واضح)`],
-    ["النوبات في آخر ساعة", String(facts.episodes_last_hour)],
-  ];
-  const list = document.getElementById("contextFacts");
-  list.replaceChildren();
-  rows.forEach(([label, value]) => {
-    const item = document.createElement("li");
-    const name = document.createElement("span");
-    name.className = "agent-label";
-    name.textContent = `${label}: `;
-    item.append(name, value);
-    list.appendChild(item);
-  });
+  fillFactList(document.getElementById("contextFacts"), facts);
 
   const box = document.getElementById("contextJudgement");
   box.replaceChildren();
@@ -463,7 +439,42 @@ function renderContextPanel(context) {
   why.className = "agent-why";
   why.dir = "auto";
   why.textContent = judgement.reason;
-  box.append(verdict, " ", who, understood, explained, why);
+  const usedLabel = document.createElement("div");
+  usedLabel.className = "agent-label";
+  usedLabel.textContent = "الحقائق التي بُني عليها هذا القرار:";
+  const used = document.createElement("ul");
+  used.className = "agent-plan context-facts";
+  if (context.judgement_facts) fillFactList(used, context.judgement_facts);
+  box.append(verdict, " ", who, understood, explained, why, usedLabel, used);
+}
+
+const SIDE_NAMES = { above: "فوق الحد الأعلى", below: "تحت الحد الأدنى", inside: "داخل الحدود" };
+
+// One list of facts, as the code computed them (textContent only).
+function fillFactList(list, facts) {
+  const rows = [
+    ["الحالة", CONTEXT_STATES[facts.state] || facts.state],
+    ["النبض والحدود", (facts.hr_bpm === null ? "غير واضح" : `${Math.round(facts.hr_bpm)} BPM`) +
+      ` • الحدود ${facts.limits[0]}–${facts.limits[1]} • ${SIDE_NAMES[facts.side] || facts.side}` +
+      (facts.outside_by_bpm > 0 ? ` بـ ${Math.round(facts.outside_by_bpm)}` : "")],
+    ["بعد التمرين", (RECOVERY_NAMES[facts.recovery] || facts.recovery) +
+      (facts.recovery_drop_bpm !== null && facts.recovery !== "not_in_recovery"
+        ? ` (انخفض ${Math.round(facts.recovery_drop_bpm)} BPM)` : "")],
+    ["الارتفاع أثناء السكون", facts.rising_bpm_per_min === null
+      ? "— (لا قراءات ساكنة كافية)" : `${Math.round(facts.rising_bpm_per_min)} BPM في الدقيقة`],
+    ["الشك في الإشارة", `${DOUBT_NAMES[facts.signal_doubt] || facts.signal_doubt}` +
+      ` (${Math.round(facts.unclear_share * 100)}% غير واضح)`],
+    ["النوبات في آخر ساعة", String(facts.episodes_last_hour)],
+  ];
+  list.replaceChildren();
+  rows.forEach(([label, value]) => {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "agent-label";
+    name.textContent = `${label}: `;
+    item.append(name, value);
+    list.appendChild(item);
+  });
 }
 
 const AGENT_SOURCES = {

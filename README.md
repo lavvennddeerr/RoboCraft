@@ -283,7 +283,7 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 python -m unittest discover -s tests -t .
 ```
 
-The project includes **335 unit tests**; the run ends with `OK (skipped=5)`. They need neither
+The project includes **342 unit tests**; the run ends with `OK (skipped=5)`. They need neither
 internet nor Ollama, and they send nothing. The 5 skipped tests check typed replies and the
 situation reading against the real local model; with Ollama running and the LLM settings in
 `.env`, run them with:
@@ -319,13 +319,13 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 | إعادة ضبط | Back to normal mode and resting data | |
 
 **Reading the situation** (the six buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
-الحالة** next to the watch shows the facts the code computes and, when an episode reaches the
+الحالة** next to the watch shows the facts the code computes now and, when an episode reaches the
 check, what decided it: the LLM, the code rules (قواعد الكود), or the safe fallback (بديل آمن).
 Times are from the moment the pulse goes outside the limits.
 
 | Button | What it generates | Expected result |
 |---|---|---|
-| حركة خفيفة ونبض فوق الحد قليلاً | 127–133 BPM, light arm movement (under the 0.10 g "moving" line) | With the LLM: usually "watch quietly" (light movement explains it), check at about 60 s. Without: check at 30 s |
+| حركة خفيفة ونبض فوق الحد قليلاً | 127–133 BPM, light arm movement (under the 0.10 g "moving" line) | The LLM decides. In 10 runs with `qwen2.5:3b`: "watch quietly" (light movement explains it) 8 times, check at 60 s; "check now" twice, when a few windows were unclear, check at 30 s. Without the LLM: check at 30 s |
 | تمرين ثم تعافٍ طبيعي | 1 min of hard exercise, then rest | No check; the panel shows the pulse coming down as expected |
 | تمرين ثم نبض لا ينخفض | 1 min of hard exercise, then the pulse stays at about 145–150 at rest | Code rule "not coming down after exercise": check 1 min after exercise stops, plus 30 s |
 | نبض يرتفع بسرعة أثناء السكون | Still; from about 100 BPM rising 18–25 BPM per minute | Code rule "rising fast at rest": check at 30 s, never watched quietly |
@@ -500,11 +500,24 @@ Safety and current prototype limits:
   episodes in the last hour; numbers and labels only, no personal data). It answers with the
   state it understood, what explains the reading (light movement, signal doubt, or nothing),
   "watch quietly" or "check now", and a reason. "Watch quietly" delays the check by at most
-  30 s, and stands only if the facts confirm the explanation. The code checks at once, whatever
-  the LLM says, when a reliable reading is 20 BPM or more outside the limits, rises 10 BPM per
-  minute or more at rest, does not come down after exercise, or is the 3rd episode or more in
-  the last hour; and when the model misreads the state, gives no valid answer, or is down.
-  These rules are checked again at every window while watching quietly. Without the LLM the
+  30 s, and stands only if the facts confirm the explanation. "Watch quietly" applies only above
+  the upper limit: a pulse below the lower limit is always checked at 30 s, and the LLM is not
+  asked. The code also checks at once, whatever the LLM says, when a reliable reading is 20 BPM
+  or more outside the limits, rises 10 BPM per minute or more while the wrist is still, does
+  not come down after exercise, or is the 3rd episode or more in the last hour; and when the
+  model misreads the state, gives no valid answer, or is down. These rules are checked again at
+  every window while watching quietly. The panel shows the facts the decision used, next to the
+  live ones.
+- **How the rise is measured.** Only clear readings while the wrist is still (light movement
+  does not count), from 8 s after the episode began (each estimate covers 8 s, so the first ones
+  still carry the climb into the episode), leaving out readings whose 8 s window overlaps an
+  unclear one, and using the median of the slopes between all pairs of readings, so one odd
+  estimate cannot make a steady pulse look like it is rising. On generated signals (60 runs
+  each), a steady pulse a little over the limit read as "rising fast" in 60% of runs with the
+  earlier least-squares slope, and in 7% (still) or 0% (light movement) now; a real rise of
+  18–25 BPM per minute is still found in all 60 runs (58 by the 30 s check; in the other 2 the
+  check still comes at 30 s, because a still wearer with a clear signal has nothing to explain
+  the reading). Without the LLM the
   wearer is checked at 30 s, as before. `qwen2.5:3b` follows this only roughly; when it is
   unsure it mostly says "check now", the safe side.
 - In patient mode the detector keeps running with the default limits while calibrating. Only

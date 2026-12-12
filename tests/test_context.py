@@ -14,7 +14,9 @@ from ai_agent.context import (
     must_check_now,
 )
 from ai_agent.detector import DetectorConfig, EmergencyDetector, Reading
-from tests.test_detector import EXERCISE, HIGH_AT_REST, NO_PULSE, REST, START, alert_times, cooling, resting, run
+from tests.test_detector import (
+    EXERCISE, HIGH_AT_REST, LOW_AT_REST, NO_PULSE, REST, START, alert_times, cooling, moving, resting, run,
+)
 
 MILD_AT_REST = {"hr_bpm": 130, "movement_g": 0.01, "concentration": 0.5}  # 10 BPM over 120
 LIGHT = {"hr_bpm": 130, "movement_g": 0.05, "concentration": 0.5}
@@ -22,7 +24,7 @@ LIGHT = {"hr_bpm": 130, "movement_g": 0.05, "concentration": 0.5}
 
 def facts(**changes):
     base = dict(
-        state="still", hr_bpm=130.0, limits=(40.0, 120.0), outside_by_bpm=10.0,
+        state="still", hr_bpm=130.0, limits=(40.0, 120.0), outside_by_bpm=10.0, side="above",
         recovery="not_in_recovery", recovery_drop_bpm=None, rising_bpm_per_min=0.0,
         signal_doubt="none", unclear_share=0.0, episodes_last_hour=1,
     )
@@ -79,6 +81,36 @@ class FactsTests(unittest.TestCase):
         run(detector, [(40, REST), (26, MILD_AT_REST)])
         self.assertAlmostEqual(detector.facts.rising_bpm_per_min, 0, delta=0.1)
 
+    def test_the_climb_into_an_episode_is_not_a_rise(self):
+        # The pulse climbs to 130 and stays there (with the usual 1-2 BPM jitter). The plain
+        # least-squares slope from the start of the episode read this as about 11 BPM per minute.
+        climb = [72, 85, 100, 112, 121, 125, 128, 129]
+        steady = [130, 131.5, 130.5, 132, 130.5, 131, 132, 130.5, 131.5, 130, 132, 131]
+        parts = [(2, resting(hr)) for hr in climb + steady]
+        judge = Judge("check_now")
+        run(EmergencyDetector(judge=judge), parts)
+        self.assertTrue(judge.calls)  # no code rule fired: the model was asked
+        self.assertLess(judge.calls[0][0].rising_bpm_per_min, 10)
+
+    def test_a_steady_pulse_with_one_odd_estimate_is_not_rising(self):
+        values = [130, 130.5, 131, 130, 130.5, 131, 130, 130.5, 131, 130, 138, 130.5, 131, 130]
+        parts = [(20, REST)] + [(2, resting(hr)) for hr in values]
+        self.assertLess(last_facts(parts).rising_bpm_per_min, 10)
+
+    def test_light_movement_never_counts_as_rising_while_still(self):
+        ramp = [(2, {**LIGHT, "hr_bpm": 100 + 20 * i * 2 / 60}) for i in range(60)]  # 20 BPM per minute
+        judge = Judge("check_now")
+        detector = EmergencyDetector(judge=judge)
+        run(detector, ramp)
+        self.assertIsNone(judge.calls[0][0].rising_bpm_per_min)
+        self.assertNotIn("rising", detector.judgement.reason)
+
+    def test_readings_whose_window_overlaps_an_unclear_one_are_left_out(self):
+        tracker = ContextTracker()
+        for i, hr in enumerate([130, 130, 130, None, 160, 160, 130, 130, 130, 130, 130]):
+            tracker.add(START + timedelta(seconds=2 * i), hr, 0.01, "rest")
+        self.assertAlmostEqual(tracker.rising_rate(), 0, delta=0.1)  # the two 160s are skipped
+
     def test_rising_rate_at_rest(self):
         ramp = [(2, resting(80 + 20 * i * 2 / 60)) for i in range(30)]  # 20 BPM per minute
         self.assertAlmostEqual(last_facts(ramp).rising_bpm_per_min, 20, delta=0.5)
@@ -118,7 +150,7 @@ class FactsTests(unittest.TestCase):
         data = last_facts([(40, MILD_AT_REST)]).to_dict()
         self.assertEqual(
             set(data),
-            {"state", "hr_bpm", "limits", "outside_by_bpm", "recovery", "recovery_drop_bpm",
+            {"state", "hr_bpm", "limits", "outside_by_bpm", "side", "recovery", "recovery_drop_bpm",
              "rising_bpm_per_min", "signal_doubt", "unclear_share", "episodes_last_hour"},
         )
         json.dumps(data)  # can be sent to the local model as it is
@@ -239,6 +271,39 @@ class WatchQuietlyTests(unittest.TestCase):
         detector = EmergencyDetector(judge=Judge("watch_quietly"))
         results = run(detector, [(40, LIGHT), (20, {**LIGHT, "hr_bpm": 150})])
         self.assertEqual(alert_times(results), [40])  # the first window at 150
+
+    def test_below_the_lower_limit_is_never_watched_quietly(self):
+        self.assertIn("below the lower limit", must_check_now(facts(side="below", outside_by_bpm=2)))
+        for parts in ([(90, LOW_AT_REST)], [(90, moving(45))], [(90, {**LIGHT, "hr_bpm": 36})]):
+            with self.subTest(hr=parts[0][1]["hr_bpm"]):
+                judge = Judge("watch_quietly", explained_by="light_movement")
+                detector = EmergencyDetector(judge=judge)
+                self.assertEqual(alert_times(run(detector, parts)), [30])
+                self.assertEqual(judge.calls, [])  # the model is not even asked
+                self.assertIn("below the lower limit", detector.judgement.reason)
+                self.assertEqual(detector.judgement_facts.side, "below")
+
+    def test_the_decision_keeps_the_facts_it_used(self):
+        detector = EmergencyDetector(judge=Judge("check_now"))
+        run(detector, [(30, LIGHT)])
+        used = detector.judgement_facts
+        self.assertEqual(detector.judgement.source, "llm")
+        run(detector, [(20, EXERCISE)], offset=30)  # the alert is open; the live facts move on
+        self.assertEqual(detector.facts.state, "exercise")
+        self.assertIs(detector.judgement_facts, used)
+        self.assertEqual(used.state, "light_movement")
+
+    def test_a_later_window_replaces_an_earlier_code_rule(self):
+        # Far outside at 24-26 s (code rule), then back to a little over: the model's
+        # "watch quietly" is what decides, and what is shown.
+        parts = [(24, LIGHT), (4, {**LIGHT, "hr_bpm": 150}), (60, LIGHT)]
+        judge = Judge("watch_quietly")
+        detector = EmergencyDetector(judge=judge)
+        results = run(detector, parts)
+        self.assertEqual(judge.calls[0][0].outside_by_bpm, 30)  # asked ahead while the rule fired
+        self.assertEqual(alert_times(results), [60])
+        self.assertEqual((detector.judgement.source, detector.judgement.verdict), ("llm", "watch_quietly"))
+        self.assertEqual(detector.judgement_facts.outside_by_bpm, 10)
 
     def test_rising_fast_at_rest_is_never_watched_quietly(self):
         ramp = [(2, resting(100 + 20 * i * 2 / 60)) for i in range(60)]  # 20 BPM per minute
