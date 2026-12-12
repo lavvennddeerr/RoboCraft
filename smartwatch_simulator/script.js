@@ -276,9 +276,9 @@ function applySnapshot(snapshot) {
     document.getElementById("alertPrompt").textContent = snapshot.prompt;
     if (!state.answered) showView("alert");
   } else if (snapshot.phase === "approval") {
-    elements.escalationStatus.textContent = "مطلوب قرار بشري";
-    elements.escalationDetail.textContent = snapshot.prompt;
-    renderHospitals(snapshot.hospitals);
+    // The wearer's watch only shows the status; the contact decides on their phone.
+    elements.escalationStatus.textContent = "تم إبلاغ جهة الاتصال";
+    elements.escalationDetail.textContent = "بانتظار موافقتها على الاتصال بالمستشفى";
     showView("escalation");
   } else if (
     snapshot.phase === "processing" &&
@@ -299,6 +299,12 @@ function applySnapshot(snapshot) {
       }
     } else if (result && result.outcome === "hospital_called") {
       elements.chosenHospitalName.textContent = result.hospital || "المستشفى المختار";
+      document.getElementById("callStatus").textContent = snapshot.call_is_real
+        ? "تم الاتصال بعد الموافقة"
+        : "تم تسجيل الموافقة (محاكاة)";
+      document.getElementById("callNote").textContent = snapshot.call_is_real
+        ? "مكالمة حقيقية إلى هاتف الفريق الذي يمثّل المستشفى. لم يتم الاتصال بالمستشفى نفسه."
+        : "محاكاة فقط: لم يتم إجراء مكالمة هاتفية.";
       elements.callScriptBox.textContent =
         result.call_script || "تم تسجيل اتصال تجريبي بعد الموافقة.";
       showView("call");
@@ -321,8 +327,37 @@ function applySnapshot(snapshot) {
     showView("home");
   }
 
+  renderContactPanel(snapshot);
+
   if (snapshot.error) showError(new Error(snapshot.error));
   if (snapshot.audit_error) showError(new Error(snapshot.audit_error));
+}
+
+function renderContactPanel(snapshot) {
+  const panel = document.getElementById("contactPanel");
+  if (snapshot.phase !== "approval") {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  document.getElementById("contactPrompt").textContent = snapshot.prompt;
+  const onPhone = snapshot.approval_channel === "phone";
+  const note = document.getElementById("contactPhoneNote");
+  document.getElementById("contactChoices").hidden = onPhone;
+  note.hidden = !onPhone && !snapshot.approval_warning;
+  note.replaceChildren();
+  if (onPhone) {
+    note.append("أُرسل طلب الموافقة إلى تلفون جهة الاتصال. تختار المستشفى من الإشعارات هنا: ");
+    const link = document.createElement("a");
+    link.href = snapshot.approval_url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = snapshot.approval_url;
+    note.append(link);
+  } else {
+    if (snapshot.approval_warning) note.textContent = snapshot.approval_warning;
+    renderHospitals(snapshot.hospitals);
+  }
 }
 
 function showError(error) {

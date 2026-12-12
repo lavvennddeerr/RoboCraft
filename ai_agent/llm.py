@@ -30,7 +30,7 @@ class LLMConfig:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> LLMConfig:
-        provider = env.get("LLM_PROVIDER", "openai").strip().lower()
+        provider = (env.get("LLM_PROVIDER") or "").strip().lower() or "openai"
         default_base = (
             "http://127.0.0.1:8000/v1beta"
             if provider == "gemini"

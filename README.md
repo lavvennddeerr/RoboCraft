@@ -32,7 +32,7 @@ The system consists of four main components:
 
 - Coordinates the emergency response workflow.
 - Starts a countdown for the wearer to dismiss a false alarm.
-- Supports dry-run notifications by default, with optional ntfy/Twilio integrations.
+- Tells the emergency contact by SMS and voice call (Twilio) with an ntfy backup, or dry-run when nothing is configured; the contact chooses and approves the hospital from their phone.
 - Looks up nearby hospitals.
 - Requires explicit human approval before the hospital-call tool is invoked.
 - Records case audits in JSONL format.
@@ -87,6 +87,8 @@ Live-Guard-AI/
 │   └── Unit test suite
 │
 ├── Dockerfile
+├── docker-compose.yml
+├── .env.example
 ├── .dockerignore
 ├── requirements.txt
 └── README.md
@@ -96,78 +98,104 @@ Live-Guard-AI/
 
 ## Setup & Run
 
-### 1. Install Dependencies
+### Quick start (for the jury or any new computer)
+
+The project runs the same way on Windows, macOS and Linux. Pick **one** option.
+
+#### Option A: Docker (recommended, nothing else to install)
+
+Needs only [Docker Desktop](https://www.docker.com/products/docker-desktop/), running.
 
 ```bash
-pip install -r requirements.txt
+docker compose up --build
 ```
 
-### 2. Configure Environment Variables
+Open <http://localhost:8765> and allow location access when the browser asks.
+Stop with `Ctrl+C`. The first build takes a few minutes; later starts are fast.
 
-Create an optional `.env` file in the project root to customize the system.
+No `.env` file is needed: without one, the defaults are used and nothing is sent anywhere.
+The page is published only on this computer (`127.0.0.1`), not to the network.
 
-Available settings include:
+Without Docker Compose:
+
+```bash
+docker build -t live-guard-ai .
+docker run --rm -p 127.0.0.1:8765:8765 live-guard-ai
+```
+
+Run the tests or the console demo in the container:
+
+```bash
+docker run --rm live-guard-ai python -m unittest discover -s tests -t .
+docker run --rm -it live-guard-ai python -m ai_agent.demo --offline
+```
+
+#### Option B: Python virtual environment
+
+Needs **Python 3.13** (3.12 also works).
+
+Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m ai_agent.simulator
+```
+
+macOS / Linux:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m ai_agent.simulator
+```
+
+Then open <http://127.0.0.1:8765>. If PowerShell refuses to run `Activate.ps1`, run
+`Set-ExecutionPolicy -Scope Process Bypass` first.
+
+> Open the page as `localhost` or `127.0.0.1`, not by the computer's IP address: browsers only
+> share GPS with secure or local pages, and the server refuses other addresses.
+
+### Configure (optional)
+
+Copy the template and fill in only what you need:
+
+```bash
+cp .env.example .env        # Windows: copy .env.example .env
+```
+
+Every setting is optional. [.env.example](.env.example) holds the Twilio and ntfy keys; any of
+the settings below can be added to `.env` the same way (`NAME=value`):
 
 | Variable | Description |
 |---|---|
-| `WEARER_NAME` | Wearer's name |
-| `CONTACTS` | Emergency contacts |
-| `LOCATION_LAT` | Wearer's latitude |
-| `LOCATION_LON` | Wearer's longitude |
-| `PATIENT_REST_MIN_BPM` | Minimum personalized resting heart rate |
-| `PATIENT_REST_MAX_BPM` | Maximum personalized resting heart rate |
-| `PATIENT_PERSIST_SECONDS` | Required persistence duration |
-| `SIMULATOR_ENABLE_NTFY` | Set to `true` to opt in to public ntfy test notifications from the connected simulator |
-| `NTFY_TOPIC` | Optional ntfy topic; public to anyone who knows its URL |
-| `LLM_PROVIDER` | Optional local endpoint format: `openai` or `gemini` |
-| `LLM_API_KEY` | Key/token for your local model server; without it, deterministic wording/classification is used |
-| `LLM_MODEL` | Model name exposed by the local server |
-| `LLM_BASE_URL` | Loopback base URL, e.g. `http://127.0.0.1:8000/v1` (OpenAI-compatible) |
-| `LLM_TIMEOUT_SECONDS` | Local model request timeout, from 0.1 to 10 seconds (default: 4) |
-| Twilio variables | Credentials and settings for SMS integration |
+| `WEARER_NAME`, `CONTACTS` | Wearer's name; emergency contacts as `Name:+962790000000,...` |
+| `LOCATION_LAT`, `LOCATION_LON` | Fallback location when the browser shares no GPS (default: Irbid) |
+| `COUNTDOWN_SECONDS`, `APPROVAL_SECONDS` | Time to answer the check-in (default 30) and to approve the call (default 60) |
+| `PATIENT_REST_MIN_BPM`, `PATIENT_REST_MAX_BPM`, `PATIENT_PERSIST_SECONDS` | Resting heart-rate limits (default 40–120 BPM, 30 s) |
+| `SIMULATOR_ENABLE_NTFY`, `NTFY_TOPIC` | Opt in to public ntfy.sh test notifications |
+| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS` | Optional **local** model (loopback only) |
+| `TWILIO_*`, `TEST_PHONE_NUMBER`, `HOSPITAL_TEST_NUMBER` | SMS and call to the emergency contact; real call to the team phone that plays the hospital (see Twilio setup) |
 
-> Keep your `.env` file private. Never commit API credentials, tokens, or personal information to GitHub.
+> Keep your `.env` file private. Never commit API credentials, tokens, or personal information.
+> Docker never copies `.env` into the image; Compose passes it in at run time if it exists.
 
-### 3. Run Tests
+### Run Tests
 
 ```bash
 python -m unittest discover -s tests -t .
 ```
 
-The project includes **195 unit tests**.
+The project includes **222 unit tests**.
 
-### 4. Run Demonstrations
-
-Run the standard demo:
+### Run Demonstrations
 
 ```bash
-python -m ai_agent.demo
-```
-
-Run the interactive console demo:
-
-```bash
-python -m ai_agent.demo --console
-```
-
-### 5. Run with Docker
-
-Build the Docker image:
-
-```bash
-docker build -t live-guard-ai .
-```
-
-Run the test suite inside the container:
-
-```bash
-docker run --rm live-guard-ai
-```
-
-Run the demo inside the container:
-
-```bash
-docker run --rm live-guard-ai python -m ai_agent.demo
+python -m ai_agent.demo             # six scripted cases (real map, ntfy notification)
+python -m ai_agent.demo --offline   # no internet: fake sample hospitals, nothing is sent
+python -m ai_agent.demo --console   # you answer the countdown and approve yourself
 ```
 
 ---
@@ -189,7 +217,7 @@ The browser simulator can send generated 8-second PPG and accelerometer windows 
 estimator and `EmergencyDetector`. The backend reports the resulting states back to the page;
 the browser no longer creates emergency alerts or hospital results by itself.
 
-Start the local bridge from the repository root:
+Start the local bridge from the repository root (or use `docker compose up`, see Quick start):
 
 ```bash
 python -m ai_agent.simulator
@@ -205,19 +233,58 @@ Choose **Normal** or **Patient calibration**. In patient mode,
 start the normal 74 BPM scenario and let calibration converge before trying the high-rate case.
 The high-resting-heart-rate case must persist through the detector's configured time before the
 wearer countdown starts. The buttons in the countdown send a real response to the Python agent.
-After the countdown, the backend queries OpenStreetMap for nearby hospitals; the browser then
-requires a human to approve a specific hospital before the dry-run call step runs.
+If the wearer does not answer within the countdown, the agent finds nearby hospitals on
+OpenStreetMap and tells the **emergency contact** (not the wearer). The contact then chooses
+which hospital to call, or refuses, and only then does the dry-run call step run.
+
+How the emergency contact is reached (all free, no new sign-up):
+
+| `.env` has | Contact is told by | Contact approves the call |
+|---|---|---|
+| Twilio keys + `TEST_PHONE_NUMBER` (or `CONTACTS`) | SMS; with `TWILIO_VOICE_ALERTS=true` (paid account) also a voice call that reads the alert aloud; ntfy only if these fail | ntfy notifications on their phone: one per hospital (up to 5) with a **Call** button, plus **Do not call** |
+| `NTFY_TOPIC` only | ntfy | ntfy notifications, as above |
+| nothing | dry run, nothing is sent | the **contact phone** panel next to the watch in the browser |
+
+SMS and voice calls reach any phone, with no app installed. The SMS links to the ntfy page,
+where the contact chooses the hospital in any web browser; the free ntfy app (no account) is only
+needed to get ntfy push notifications. The watch itself never asks the wearer to approve a hospital call. If the
+phone request cannot be sent, the browser panel takes over. Without `APPROVAL_SECONDS` in `.env`,
+the contact gets 120 s to answer on the phone.
+
+After approval, if `HOSPITAL_TEST_NUMBER` is set, the agent places a **real call to the team's
+own phone, which plays the hospital**, and reads the briefing aloud. A real hospital is never
+called. Without `HOSPITAL_TEST_NUMBER` the call stays a dry run.
+
+#### Twilio setup
+
+1. **Trial account (SMS only):** in the Twilio console, get the free trial phone number and verify
+   the emergency contact's number under **Phone Numbers > Verified Caller IDs**. Trial messages
+   start with a Twilio notice. **Paid account:** buy a number with **SMS** and **Voice**, and set
+   `TWILIO_VOICE_ALERTS=true` to also call the emergency contact.
+2. Allow the destination countries (for example Jordan) in **Messaging > Settings > Geo
+   permissions** and in **Voice > Settings > Geo permissions**.
+3. Copy `.env.example` to `.env` and fill in `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
+   `TWILIO_FROM_NUMBER`, `TEST_PHONE_NUMBER` (the emergency contact) and optionally
+   `HOSPITAL_TEST_NUMBER` and `NTFY_TOPIC`.
+4. Check everything without sending anything:
+
+   ```bash
+   python -m ai_agent.check_tools twilio
+   ```
+
+   Every line should say `[ok]`. Until then, a failed SMS and call fall back to ntfy.
+
+Each alert costs one SMS per contact (and one call per contact with voice alerts on), plus one call to the hospital stand-in after
+approval. Messages use plain characters only, so an SMS is not split into extra paid parts.
 
 Safety and current prototype limits:
 
 - The simulator sends generated test signals, not data from a physical smartwatch.
-- Hospital lookup uses real OpenStreetMap data. Notifications are dry-run by default; no SMS is
-  sent. The final hospital call is always a dry run and never calls a hospital.
-- To opt in to a real **test notification** through ntfy.sh, set
-  `SIMULATOR_ENABLE_NTFY=true` in your local environment before starting the server. An optional
-  `NTFY_TOPIC` selects the topic; otherwise a random one is created and printed by the server.
-  ntfy topics are public to anyone who knows the URL. Use only synthetic/test data and do not put
-  names, phone numbers, or real medical details in them.
+- Hospital lookup uses real OpenStreetMap data. Without a `.env` nothing is sent. A real
+  hospital is never called: the approved call goes to the team's test phone or is a dry run.
+- ntfy topics are public to anyone who knows the URL. The location (which may be real browser
+  GPS) is therefore sent only by SMS; the ntfy copies have coordinates and map links removed.
+  `SIMULATOR_ENABLE_NTFY=true` turns ntfy on with a random topic printed by the server.
 - Live browser coordinates are sent to the local bridge and to OpenStreetMap for hospital
   discovery. If location permission is unavailable, the configured simulated coordinates are used.
 - Optional LLM assistance can tailor the wearer check-in, classify free-text responses, and compose
@@ -249,14 +316,6 @@ Safety and current prototype limits:
   watch.
 
 This is not a medical device. Do not use it to monitor or respond to a real emergency.
-
----
-### Run the Connected Simulator (using `.venv`)
-
-```bash
-# Activate your virtual environment first (.venv), then run:
-python -m ai_agent.simulator
-```
 
 ---
 

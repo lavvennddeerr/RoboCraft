@@ -87,15 +87,8 @@
             <!-- الشاشة 3: إشعار جهات الاتصال واختيار المستشفى -->
             <section id="viewEscalation" class="screen-view">
               <div class="esc-banner">
-                <strong id="escalationStatus">بانتظار قرار بشري</strong>
-                <span id="escalationDetail">لا يتم الاتصال بأي مستشفى دون موافقتك</span>
-              </div>
-
-              <div class="hospital-title">اختر مستشفى للموافقة على مكالمة تجريبية:</div>
-              <div id="hospitalList" class="hospital-list"></div>
-
-              <div class="esc-footer">
-                <button id="btnRefuseCall" class="btn btn-ghost btn-sm">رفض الاتصال</button>
+                <strong id="escalationStatus">تم إبلاغ جهة الاتصال</strong>
+                <span id="escalationDetail">لا يتم الاتصال بأي مستشفى دون موافقة جهة الاتصال</span>
               </div>
             </section>
 
@@ -104,13 +97,13 @@
               <div class="call-top">
                 <span class="call-pulse"></span>
                 <div>
-                  <div class="call-status">تم تسجيل الموافقة (محاكاة)</div>
+                  <div id="callStatus" class="call-status">تم تسجيل الموافقة (محاكاة)</div>
                   <div id="chosenHospitalName" class="call-hospital">—</div>
                 </div>
               </div>
 
               <div id="callScriptBox" class="call-script"></div>
-              <div class="prototype-note">محاكاة فقط: لم يتم إجراء مكالمة هاتفية.</div>
+              <div id="callNote" class="prototype-note">محاكاة فقط: لم يتم إجراء مكالمة هاتفية.</div>
 
               <button id="btnEndCall" class="btn btn-safe">إغلاق الحالة</button>
             </section>
@@ -160,6 +153,18 @@
     </div>
 
     <div id="backendStatus" class="backend-status">جارٍ الاتصال بالوكيل المحلي...</div>
+
+    <!-- هاتف جهة الاتصال: هنا (أو على تلفونها الحقيقي) تتم الموافقة، وليس على ساعة المريض -->
+    <aside id="contactPanel" class="contact-panel" hidden>
+      <div class="contact-title">📱 هاتف جهة الاتصال</div>
+      <div id="contactPrompt" class="contact-prompt"></div>
+      <div id="contactPhoneNote" class="contact-note" hidden></div>
+      <div id="contactChoices">
+        <div class="hospital-title">اختر أي مستشفى للموافقة على مكالمة تجريبية:</div>
+        <div id="hospitalList" class="hospital-list"></div>
+        <button id="btnRefuseCall" class="btn btn-ghost btn-sm">رفض الاتصال</button>
+      </div>
+    </aside>
 
     <!-- هذه الأزرار تولّد نوافذ حساسات اصطناعية وترسلها إلى الوكيل الخلفي -->
     <aside class="sim-controls">
