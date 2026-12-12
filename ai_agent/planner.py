@@ -160,7 +160,7 @@ class LLMPlanner:
         ):
             self.problems.append("proposed plan was missing or invalid; fixed plan shown")
             return None
-        return plan
+        return list(dict.fromkeys(plan))  # each step once, in the model's order
 
     def choose(self, state: CaseState, decisions_so_far: int) -> Choice:
         allowed = allowed_now(state)

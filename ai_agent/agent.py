@@ -144,7 +144,11 @@ class EmergencyAgent:
         assistant: TriageAssistant | None = None,
         location_provider: Callable[[], Location] | None = None,
         planner=None,
+        on_progress: Callable[[CaseResult], None] | None = None,
     ) -> None:
+        # Called after the plan is proposed and after every decision, so a screen can follow
+        # the case while it runs. A broken observer never stops the case.
+        self.on_progress = on_progress
         # Picks the next action (see planner.py). Default: the fixed plan, no LLM.
         self.planner = planner if planner is not None else FixedPlanner()
         self.finder, self.sms, self.caller = finder, sms, caller
@@ -170,6 +174,7 @@ class EmergencyAgent:
         except Exception:
             proposed = None
         result.proposed_plan = proposed or list(FIXED_ORDER)
+        self._report(result)
 
         def note(step: Step, status: str, detail: str = "") -> None:
             step.status, step.detail = status, detail
@@ -194,10 +199,18 @@ class EmergencyAgent:
             if choice.action not in allowed:  # never trust the planner: code has the last word
                 choice = Choice(fixed_next(case.state), "fixed", f"{choice.action!r} not allowed now")
             result.decisions.append(choice)
+            self._report(result)
             if choice.action == "stop":
                 break
             actions[choice.action]()
         return self._finish(result, case, note)
+
+    def _report(self, result: CaseResult) -> None:
+        if self.on_progress is not None:
+            try:
+                self.on_progress(result)
+            except Exception:
+                pass
 
     def _ask_wearer(self, alert: AlertInfo, case: "_Case", steps, note) -> None:
         check_in = self._compose(

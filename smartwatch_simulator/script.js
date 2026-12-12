@@ -328,6 +328,7 @@ function applySnapshot(snapshot) {
   }
 
   renderContactPanel(snapshot);
+  renderAgentPanel(snapshot.agent);
 
   if (snapshot.error) showError(new Error(snapshot.error));
   if (snapshot.audit_error) showError(new Error(snapshot.audit_error));
@@ -358,6 +359,61 @@ function renderContactPanel(snapshot) {
     if (snapshot.approval_warning) note.textContent = snapshot.approval_warning;
     renderHospitals(snapshot.hospitals);
   }
+}
+
+/* ---------------- agent plan panel ---------------- */
+
+const ACTION_NAMES = {
+  ask_wearer: "سؤال مرتدي الساعة",
+  find_hospitals: "البحث عن مستشفيات",
+  retry_find_hospitals: "بحث ثانٍ عن مستشفيات",
+  notify_contacts: "إبلاغ جهات الاتصال",
+  request_approval: "طلب موافقة شخص",
+  call_hospital: "الاتصال بالمستشفى",
+  stop: "إنهاء الحالة",
+};
+
+let renderedAgentKey = "";
+
+// Everything is written with textContent: text from the model is never treated as HTML.
+function renderAgentPanel(agent) {
+  const panel = document.getElementById("agentPanel");
+  const key = JSON.stringify(agent || null);
+  if (key === renderedAgentKey) return;
+  renderedAgentKey = key;
+  if (!agent) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  document.getElementById("agentPlanner").textContent =
+    agent.planner === "llm" ? "(نموذج لغوي محلي + قواعد الكود)" : "(الخطة الثابتة)";
+  document.getElementById("agentGoal").textContent = agent.goal;
+
+  const plan = document.getElementById("agentPlan");
+  plan.replaceChildren();
+  [...new Set(agent.proposed_plan || [])].forEach((action) => {
+    const item = document.createElement("li");
+    item.textContent = ACTION_NAMES[action] || action;
+    plan.appendChild(item);
+  });
+
+  const decisions = document.getElementById("agentDecisions");
+  decisions.replaceChildren();
+  (agent.decisions || []).forEach((decision) => {
+    const item = document.createElement("li");
+    const action = document.createElement("strong");
+    action.textContent = ACTION_NAMES[decision.action] || decision.action;
+    const who = document.createElement("span");
+    who.className = decision.source === "llm" ? "agent-who agent-who-llm" : "agent-who agent-who-fixed";
+    who.textContent = decision.source === "llm" ? "LLM" : "الخطة الثابتة";
+    const why = document.createElement("span");
+    why.className = "agent-why";
+    why.dir = "auto";
+    why.textContent = decision.reason;
+    item.append(action, " ", who, " ", why);
+    decisions.appendChild(item);
+  });
 }
 
 function showError(error) {

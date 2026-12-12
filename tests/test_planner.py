@@ -279,6 +279,44 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("+9627", path.name + json.dumps(record))
 
 
+class WatchPageTests(unittest.TestCase):
+    """What the watch page shows: the plan without repeats, and live progress."""
+
+    def test_the_proposed_plan_has_no_repeated_steps(self):
+        plan = ["ask_wearer", "find_hospitals", "find_hospitals", "notify_contacts",
+                "find_hospitals", "request_approval", "call_hospital", "notify_contacts"]
+        result, _, _ = run(LLMPlanner(FakeAssistant(plan=plan)))
+        self.assertEqual(
+            result.proposed_plan,
+            ["ask_wearer", "find_hospitals", "notify_contacts", "request_approval", "call_hospital"],
+        )
+
+    def test_progress_is_reported_after_the_plan_and_after_every_decision(self):
+        seen = []
+        agent = EmergencyAgent(
+            FakeFinder(), DryRunSmsSender(), DryRunCaller(), ScriptedInteraction(approve_number=1),
+            Settings(wearer_name="Huda", contacts=CONTACTS), clock=lambda: NOW,
+            planner=LLMPlanner(FakeAssistant(actions=["notify_contacts"])),
+            on_progress=lambda r: seen.append((list(r.proposed_plan), [d.action for d in r.decisions])),
+        )
+        result = agent.handle(ALERT)
+        self.assertEqual(len(seen), 1 + len(result.decisions))
+        self.assertEqual(seen[0][1], [])  # the plan is shown before the first decision
+        self.assertEqual([len(actions) for _, actions in seen], list(range(len(result.decisions) + 1)))
+        self.assertEqual(seen[-1][1][-1], "stop")
+
+    def test_a_broken_observer_never_stops_the_case(self):
+        def broken(_result):
+            raise RuntimeError("screen went away")
+
+        agent = EmergencyAgent(
+            FakeFinder(), DryRunSmsSender(), DryRunCaller(), ScriptedInteraction(approve_number=1),
+            Settings(wearer_name="Huda", contacts=CONTACTS), clock=lambda: NOW, on_progress=broken,
+        )
+        expected, _, _ = run(None)
+        self.assertEqual(summary(agent.handle(ALERT)), summary(expected))
+
+
 def _fresh(options):
     """Scenario options with a new interaction/finder each run (they record what happened)."""
     fresh = dict(options)

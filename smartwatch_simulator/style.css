@@ -715,3 +715,68 @@ body {
   color: #38bdf8;
   word-break: break-all;
 }
+
+/* the agent's goal, plan and decisions (who decided: the local LLM or the fixed plan) */
+.agent-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(17, 23, 35, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  padding: 12px 16px;
+  border-radius: 16px;
+  width: min(420px, 92vw);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.agent-panel[hidden] {
+  display: none;
+}
+.agent-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+.agent-planner {
+  font-weight: 400;
+  font-size: 12px;
+  color: #94a3b8;
+}
+.agent-label {
+  color: #94a3b8;
+  margin-top: 4px;
+}
+.agent-goal {
+  color: var(--text-main);
+  text-align: left;
+}
+.agent-plan,
+.agent-decisions {
+  margin: 0;
+  padding-inline-start: 20px;
+  color: var(--text-main);
+}
+.agent-decisions li {
+  margin-bottom: 4px;
+}
+.agent-who {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+}
+.agent-who-llm {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+.agent-who-fixed {
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+}
+.agent-why {
+  color: #94a3b8;
+}
+.agent-note {
+  color: #94a3b8;
+  font-size: 11px;
+  margin-top: 4px;
+}

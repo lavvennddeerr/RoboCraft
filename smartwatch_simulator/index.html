@@ -166,6 +166,18 @@
       </div>
     </aside>
 
+    <!-- خطة الوكيل: الهدف، الخطة المقترحة، وكل قرار ومن اتخذه ولماذا (بدون أسماء أو أرقام أو موقع) -->
+    <aside id="agentPanel" class="agent-panel" hidden>
+      <div class="agent-title">🧠 خطة الوكيل <span id="agentPlanner" class="agent-planner"></span></div>
+      <div class="agent-label">الهدف:</div>
+      <div id="agentGoal" class="agent-goal" dir="ltr"></div>
+      <div class="agent-label">الخطة المقترحة:</div>
+      <ol id="agentPlan" class="agent-plan"></ol>
+      <div class="agent-label">القرارات:</div>
+      <ol id="agentDecisions" class="agent-decisions"></ol>
+      <div class="agent-note">الكود يحدد الخطوات المسموحة في كل لحظة: لا اتصال دون موافقة شخص.</div>
+    </aside>
+
     <!-- هذه الأزرار تولّد نوافذ حساسات اصطناعية وترسلها إلى الوكيل الخلفي -->
     <aside class="sim-controls">
       <span class="sim-label">اختر الوضع:</span>

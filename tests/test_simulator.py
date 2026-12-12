@@ -176,6 +176,50 @@ class SimulatorRuntimeTests(unittest.TestCase):
         self.assertEqual(alert.safe_range, (50, 90))
         self.assertIn("during exercise", alert.describe())
 
+    def test_watch_page_shows_goal_plan_and_who_decided_without_personal_data(self):
+        from ai_agent.models import Contact
+        from ai_agent.planner import FIXED_ORDER, GOAL
+
+        with tempfile.TemporaryDirectory() as folder:
+            runtime, _, _ = self.make_runtime(folder)
+            runtime.settings = Settings(
+                countdown_seconds=5, approval_seconds=5, wearer_name="Huda",
+                contacts=(Contact("Mother", "+962790000001"),),
+            )
+            self.assertIsNone(runtime.snapshot()["agent"])
+            self.send_high_windows(runtime, Location(31.9539, 35.9106, "browser_gps"))
+            self.wait_for(runtime, "wearer_check")
+            runtime.respond_wearer("need_help")
+            during = self.wait_for(runtime, "approval")["agent"]
+            self.assertEqual(during["goal"], GOAL)
+            self.assertEqual(during["planner"], "fixed")
+            self.assertEqual(during["proposed_plan"], list(FIXED_ORDER))
+            self.assertEqual(during["decisions"][-1]["action"], "request_approval")
+
+            runtime.respond_approval(True, 0)
+            after = self.wait_for(runtime, "complete")["agent"]
+            self.assertEqual(
+                [d["action"] for d in after["decisions"]], list(FIXED_ORDER) + ["stop"]
+            )
+            for decision in after["decisions"]:
+                self.assertEqual(set(decision), {"action", "source", "reason"})
+                self.assertEqual(decision["source"], "fixed")
+                self.assertTrue(decision["reason"])
+            shown = json.dumps(after, ensure_ascii=False)
+            for private in ("Huda", "Mother", "+9627", "0790", "31.95", "35.91", "Test Hospital"):
+                self.assertNotIn(private, shown)
+
+            runtime.clear_case()
+            self.assertIsNone(runtime.snapshot()["agent"])
+
+    def test_watch_page_draws_the_agent_panel_as_plain_text(self):
+        script = Path(__file__).resolve().parents[1] / "smartwatch_simulator" / "script.js"
+        source = script.read_text(encoding="utf-8")
+        start = source.index("function renderAgentPanel")
+        body = source[start:source.index("\nfunction ", start + 1)]
+        self.assertIn("textContent", body)
+        self.assertNotIn("innerHTML", body)
+
     def test_local_api_exposes_state_and_mode_selection(self):
         with tempfile.TemporaryDirectory() as folder:
             runtime, _, _ = self.make_runtime(folder)

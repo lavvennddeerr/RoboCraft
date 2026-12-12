@@ -394,6 +394,12 @@ class PaidTwilioTests(unittest.TestCase):
         import io
         from contextlib import redirect_stdout
 
+        from unittest import mock
+
+        # check_twilio loads the real .env; keep it out of os.environ for the other tests
+        loader = mock.patch("ai_agent.check_tools.load_settings")
+        loader.start()
+        self.addCleanup(loader.stop)
         with redirect_stdout(io.StringIO()) as out:
             self.assertTrue(check_twilio(client=client, env=env))
         self.assertIn("All checks passed", out.getvalue())

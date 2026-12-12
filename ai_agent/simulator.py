@@ -42,7 +42,7 @@ from ai_agent.models import (
     haversine_km,
 )
 from ai_agent.ntfy_approval import POLL_SECONDS, NtfyApprovalRequest
-from ai_agent.planner import make_planner
+from ai_agent.planner import GOAL, make_planner
 from ai_agent.settings import Settings, load_settings
 from ai_agent.tools import (
     DryRunCaller,
@@ -290,6 +290,8 @@ class SimulatorRuntime:
         self._approval_round = 0
         self._approval_channel = "phone" if phone_approval is not None else "browser"
         self._approval_warning: str | None = None
+        # What the agent is doing in the current case: goal, plan, decisions (no personal data).
+        self._agent_trace: dict[str, Any] | None = None
         self._learner: AutoBaselineLearner | None = None
         self._calibration_skipped = 0
         self._profile = None
@@ -356,6 +358,7 @@ class SimulatorRuntime:
             self._case_error = None
             self._audit_error = None
             self._alert_info = None
+            self._agent_trace = None
             self._hr_history = []
             self._response_source = None
             self._response_warning = None
@@ -387,6 +390,7 @@ class SimulatorRuntime:
             self._case_error = None
             self._audit_error = None
             self._alert_info = None
+            self._agent_trace = None
             self._hr_history = []
             self._response_source = None
             self._response_warning = None
@@ -421,6 +425,7 @@ class SimulatorRuntime:
             self._case_error = None
             self._audit_error = None
             self._alert_info = None
+            self._agent_trace = None
             self._hr_history = []
             self._response_source = None
             self._response_warning = None
@@ -762,13 +767,31 @@ class SimulatorRuntime:
                     "source": self.settings.location.source,
                 },
                 "llm": self.assistant.status(),
+                "agent": self._agent_trace,
                 "response_interpretation": {
                     "source": self._response_source,
                     "warning": self._response_warning,
                 },
             }
 
+    def _record_agent_trace(self, result) -> None:
+        """Keep the goal, the proposed plan and every decision for the watch page."""
+        trace = {
+            "goal": GOAL,
+            "planner": result.planner,
+            "proposed_plan": list(result.proposed_plan),
+            "decisions": [
+                {"action": d.action, "source": d.source, "reason": d.reason}
+                for d in result.decisions
+            ],
+        }
+        with self._condition:
+            self._agent_trace = trace
+            self._condition.notify_all()
+
     def _run_agent(self, alert: AlertInfo) -> None:
+        with self._condition:
+            self._agent_trace = None
         try:
             # start the hospital search now, while the wearer countdown is running
             if hasattr(self.finder, "prefetch"):
@@ -783,6 +806,7 @@ class SimulatorRuntime:
                 assistant=self.assistant,
                 location_provider=self._get_location,
                 planner=make_planner(self.assistant, os.environ.get("AGENT_PLANNER", "")),
+                on_progress=self._record_agent_trace,
             )
             calls = getattr(self.caller, "calls", None)
             calls_before = len(calls) if calls is not None else 0
