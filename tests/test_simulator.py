@@ -203,7 +203,7 @@ class SimulatorRuntimeTests(unittest.TestCase):
             )
             for decision in after["decisions"]:
                 self.assertEqual(set(decision), {"action", "source", "reason"})
-                self.assertEqual(decision["source"], "fixed")
+                self.assertIn(decision["source"], ("fixed", "rules"))
                 self.assertTrue(decision["reason"])
             shown = json.dumps(after, ensure_ascii=False)
             for private in ("Huda", "Mother", "+9627", "0790", "31.95", "35.91", "Test Hospital"):
@@ -218,6 +218,7 @@ class SimulatorRuntimeTests(unittest.TestCase):
         start = source.index("function renderAgentPanel")
         body = source[start:source.index("\nfunction ", start + 1)]
         self.assertIn("textContent", body)
+        self.assertIn('rules: { label: "قواعد الكود"', source)
         self.assertNotIn("innerHTML", body)
 
     def test_local_api_exposes_state_and_mode_selection(self):

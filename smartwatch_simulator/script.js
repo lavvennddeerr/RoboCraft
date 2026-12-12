@@ -376,6 +376,12 @@ const ACTION_NAMES = {
 let renderedAgentKey = "";
 
 // Everything is written with textContent: text from the model is never treated as HTML.
+const AGENT_SOURCES = {
+  llm: { label: "LLM", className: "agent-who-llm" },
+  fixed: { label: "الخطة الثابتة", className: "agent-who-fixed" },
+  rules: { label: "قواعد الكود", className: "agent-who-rules" },
+};
+
 function renderAgentPanel(agent) {
   const panel = document.getElementById("agentPanel");
   const key = JSON.stringify(agent || null);
@@ -405,8 +411,9 @@ function renderAgentPanel(agent) {
     const action = document.createElement("strong");
     action.textContent = ACTION_NAMES[decision.action] || decision.action;
     const who = document.createElement("span");
-    who.className = decision.source === "llm" ? "agent-who agent-who-llm" : "agent-who agent-who-fixed";
-    who.textContent = decision.source === "llm" ? "LLM" : "الخطة الثابتة";
+    const source = AGENT_SOURCES[decision.source] || AGENT_SOURCES.fixed;
+    who.className = `agent-who ${source.className}`;
+    who.textContent = source.label;
     const why = document.createElement("span");
     why.className = "agent-why";
     why.dir = "auto";

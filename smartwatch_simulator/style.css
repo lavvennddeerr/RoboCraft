@@ -772,6 +772,10 @@ body {
   background: rgba(148, 163, 184, 0.18);
   color: #cbd5e1;
 }
+.agent-who-rules {
+  background: rgba(250, 204, 21, 0.16);
+  color: #fde68a;
+}
 .agent-why {
   color: #94a3b8;
 }

@@ -266,7 +266,19 @@ class WiringTests(unittest.TestCase):
     def test_default_agent_uses_the_fixed_plan(self):
         result, _, _ = run(None)
         self.assertEqual(result.planner, "fixed")
-        self.assertTrue(all(d.source == "fixed" for d in result.decisions))
+        self.assertTrue(all(d.source in ("fixed", "rules") for d in result.decisions))
+
+    def test_steps_with_only_one_allowed_action_are_labelled_code_rules(self):
+        for planner in (None, LLMPlanner(FakeAssistant(actions=["notify_contacts"]))):
+            with self.subTest(planner=getattr(planner, "name", "fixed")):
+                result, _, _ = run(planner)
+                for decision in result.decisions:
+                    only_one = decision.reason == "only allowed action"
+                    self.assertEqual(decision.source == "rules", only_one, decision)
+                # asking the wearer first and stopping at the end are never a choice
+                self.assertEqual(result.decisions[0].source, "rules")
+                self.assertEqual(result.decisions[-1].source, "rules")
+                self.assertIn("llm" if planner else "fixed", {d.source for d in result.decisions})
 
     def test_audit_log_records_who_decided(self):
         result, _, _ = run(LLMPlanner(FakeAssistant(actions=["notify_contacts"])))

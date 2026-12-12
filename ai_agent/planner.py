@@ -118,7 +118,7 @@ def fixed_next(state: CaseState) -> str:
 @dataclass(frozen=True)
 class Choice:
     action: str
-    source: str  # "llm" or "fixed"
+    source: str  # "llm", "fixed" (fixed plan) or "rules" (only one action was allowed)
     reason: str
 
 
@@ -165,7 +165,7 @@ class LLMPlanner:
     def choose(self, state: CaseState, decisions_so_far: int) -> Choice:
         allowed = allowed_now(state)
         if len(allowed) == 1:
-            return Choice(allowed[0], "fixed", "only allowed action")
+            return Choice(allowed[0], "rules", "only allowed action")
         if decisions_so_far >= MAX_DECISIONS:
             return Choice(fixed_next(state), "fixed", "decision limit reached")
         answer = self._ask(

@@ -192,10 +192,13 @@ class EmergencyAgent:
         # the loop limit is only a last guard.
         for _ in range(MAX_DECISIONS + len(ACTIONS)):
             allowed = allowed_now(case.state)
-            try:
-                choice = planner.choose(case.state, len(result.decisions))
-            except Exception:
-                choice = Choice(fixed_next(case.state), "fixed", "planner failed")
+            if len(allowed) == 1:  # nothing to choose: the code's rules decide this step
+                choice = Choice(allowed[0], "rules", "only allowed action")
+            else:
+                try:
+                    choice = planner.choose(case.state, len(result.decisions))
+                except Exception:
+                    choice = Choice(fixed_next(case.state), "fixed", "planner failed")
             if choice.action not in allowed:  # never trust the planner: code has the last word
                 choice = Choice(fixed_next(case.state), "fixed", f"{choice.action!r} not allowed now")
             result.decisions.append(choice)
