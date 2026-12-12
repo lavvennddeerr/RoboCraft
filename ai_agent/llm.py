@@ -143,20 +143,17 @@ class TriageAssistant:
         if self._mentions_urgent_symptom(cleaned):
             return ResponseInterpretation("need_help", "wearer reported symptoms", "safety rule")
 
-        fallback_intent, fallback_reason = self._classify_without_model(cleaned)
-        if not self.enabled:
-            return ResponseInterpretation(
-                fallback_intent,
-                fallback_reason,
-                "deterministic fallback",
-                self._warning,
-            )
-        # With the model on, only this strict rule can dismiss: a short, plain "I'm fine" with
-        # nothing that could be a symptom, a negation, a doubt or a request. The model would
-        # escalate even that; and when it says "dismiss" for anything else, help is asked for.
+        # Only this strict rule can dismiss, with or without the model: a short, plain
+        # "I'm fine" with nothing that could be a symptom, a negation, a doubt or a request.
+        # Every other reply asks for help; the model never dismisses on its own.
         if self._clearly_fine(cleaned):
             return ResponseInterpretation(
                 "dismiss", "wearer clearly said they are fine", "clear reply rule"
+            )
+        not_clear = "response was not a clear \"I'm fine\"; escalated conservatively"
+        if not self.enabled:
+            return ResponseInterpretation(
+                "need_help", not_clear, "deterministic fallback", self._warning
             )
 
         answer, warning = self._query(
@@ -182,9 +179,7 @@ class TriageAssistant:
             "uncertain",
         ):
             warning = warning or self._schema_warning()
-            return ResponseInterpretation(
-                fallback_intent, fallback_reason, "deterministic fallback", warning
-            )
+            return ResponseInterpretation("need_help", not_clear, "deterministic fallback", warning)
 
         if intent == "dismiss":  # never enough on its own: the reply was not a clear "I'm fine"
             return ResponseInterpretation(
@@ -443,24 +438,6 @@ class TriageAssistant:
             "غير", "لم", "لن",
         }
     )
-    # Matched as whole words or whole phrases, never as parts of longer words, so "درجة"
-    # (degree) is not "درج" (stairs) and "ran a fever" is not exercise.
-    _EXERCISE_PHRASES = (
-        "exercise", "exercised", "exercising", "workout", "working out", "worked out",
-        "training", "the gym", "at the gym", "stairs", "the stairs", "went running",
-        "was running", "been running", "went for a run", "just ran up", "ran up the",
-        "jogging", "was jogging", "cycling", "playing football", "playing sports",
-        "تمرين", "تمرنت", "اتمرن", "بتمرن", "كنت اتمرن", "رياضة", "الرياضة",
-        "ركضت", "كنت اركض", "بركض", "الدرج", "درج", "النادي", "الجيم",
-    )
-    _SAFE_PHRASES = (
-        "i am fine", "im fine", "i am okay", "im okay", "i am ok", "im ok",
-        "i feel fine", "i feel okay", "i feel ok", "i am safe", "im safe", "all good",
-        "false reading", "wrong reading", "false alarm", "reading was wrong",
-        "انا بخير", "انا منيح", "انا كويس", "انا تمام", "قراءة خاطئة", "قراءة غلط",
-        "انذار خاطئ", "انذار كاذب",
-    )
-
     # A reply counts as clearly fine only if it has one of these phrases ...
     _CLEARLY_FINE_PHRASES = (
         "i am fine", "im fine", "i am ok", "im ok", "i am okay", "im okay", "i am good",
@@ -518,21 +495,3 @@ class TriageAssistant:
         normalized = re.sub("[أإآ]", "ا", normalized)
         normalized = normalized.replace("'", "")  # "i'm" -> "im", "don't" -> "dont"
         return re.findall(r"\w+", normalized)
-
-    @classmethod
-    def _classify_without_model(cls, text: str) -> tuple[str, str]:
-        if cls._mentions_urgent_symptom(text.casefold()):
-            return "need_help", "wearer reported symptoms"
-        words = cls._words(text)
-        if not words or any(word in cls._NEGATIONS for word in words):
-            return "need_help", "response unclear; escalated conservatively"
-        padded = f" {' '.join(words)} "
-
-        def has(phrases: tuple[str, ...]) -> bool:
-            return any(f" {phrase} " in padded for phrase in phrases)
-
-        if has(cls._EXERCISE_PHRASES):
-            return "dismiss", "wearer reported recent exercise"
-        if has(cls._SAFE_PHRASES):
-            return "dismiss", "wearer reported they are okay or the reading was wrong"
-        return "need_help", "response unclear; escalated conservatively"

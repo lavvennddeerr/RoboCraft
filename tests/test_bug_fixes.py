@@ -117,15 +117,22 @@ class ClassifierTests(unittest.TestCase):
     def test_clear_safe_answers_are_still_dismissed(self):
         for text in (
             "I'm fine",
-            "I just ran up the stairs",
-            "I was exercising",
+            "I'm fine, I just ran up the stairs",
+            "I'm ok, I was exercising",
             "false alarm, all good",
-            "صعدت الدرج للتو",
+            "أنا بخير، صعدت الدرج للتو",
             "أنا بخير",
-            "كنت أتمرن",
+            "أنا تمام، كنت أتمرن",
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.intent(text), "dismiss")
+
+    def test_exercise_without_saying_fine_asks_for_help(self):
+        # Without a plain "I'm fine" a typed reply is not clear enough; the cancel button
+        # "كنت أتمرن" still dismisses directly.
+        for text in ("I just ran up the stairs", "I was exercising", "صعدت الدرج للتو", "كنت أتمرن"):
+            with self.subTest(text=text):
+                self.assertEqual(self.intent(text), "need_help")
 
 
 # ---- 10 / 11. briefing labels ---------------------------------------------------------------

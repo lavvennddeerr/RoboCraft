@@ -136,13 +136,14 @@ class TriageAssistantTests(unittest.TestCase):
         self.assertEqual(result.intent, "need_help")
         self.assertEqual(result.source, "safety rule")
 
-    def test_exercise_can_be_dismissed_by_deterministic_fallback(self):
+    def test_without_the_model_only_a_clear_fine_reply_is_dismissed(self):
         assistant = TriageAssistant(LLMConfig(), lambda *args: self.fail("unexpected call"))
 
-        result = assistant.interpret_response("I just ran up the stairs", ALERT)
+        result = assistant.interpret_response("I'm fine, I just ran up the stairs", ALERT)
+        self.assertEqual((result.intent, result.source), ("dismiss", "clear reply rule"))
 
-        self.assertEqual(result.intent, "dismiss")
-        self.assertEqual(result.source, "deterministic fallback")
+        result = assistant.interpret_response("I just ran up the stairs", ALERT)
+        self.assertEqual((result.intent, result.source), ("need_help", "deterministic fallback"))
 
     def test_timeout_falls_back_and_is_reported_in_status(self):
         def timeout(*_args):
@@ -178,7 +179,7 @@ class TriageAssistantTests(unittest.TestCase):
         self.assertIn("Personal resting range: 60–90 BPM", result.text)
 
 
-# Typed replies with the local model on. Shared with tests/test_llm_live.py (the real model).
+# Typed replies, with and without the local model. Shared with tests/test_llm_live.py.
 CLEARLY_FINE = (
     "I'm fine",
     "I'm fine, I just climbed the stairs",
@@ -206,7 +207,7 @@ NOT_CLEARLY_FINE = (  # symptom, negation, doubt, question, a request, or no "I'
     "أنا بخير، اتصلوا بأمي",
     "لا أعرف",
 )
-NO_FINE_PHRASE = (  # no "I'm fine": with the model on, the cancel buttons are the way to dismiss
+NO_FINE_PHRASE = (  # no "I'm fine": the cancel buttons are the way to dismiss
     "كنت أتمرن",
     "قراءة خاطئة، الساعة كانت مرتخية",
     "I was exercising",
@@ -214,8 +215,8 @@ NO_FINE_PHRASE = (  # no "I'm fine": with the model on, the cancel buttons are t
 )
 
 
-class TypedReplyWithModelTests(unittest.TestCase):
-    """With the model on, a plain "I'm fine" dismisses; everything else keeps the old path."""
+class TypedReplyTests(unittest.TestCase):
+    """Only a plain "I'm fine" dismisses, with or without the model; everything else asks for help."""
 
     def assistant(self, answer):
         calls = []
@@ -260,12 +261,24 @@ class TypedReplyWithModelTests(unittest.TestCase):
         result = TriageAssistant(config(), down).interpret_response("أنا بخير", ALERT)
         self.assertEqual((result.intent, result.source), ("dismiss", "clear reply rule"))
 
-    def test_without_the_model_the_old_rules_still_decide(self):
+    def test_without_the_model_the_same_strict_rule_decides(self):
         assistant = TriageAssistant(LLMConfig(), lambda *args: self.fail("unexpected call"))
-        for text in CLEARLY_FINE + NO_FINE_PHRASE:
+        for text in CLEARLY_FINE:
             with self.subTest(text=text):
                 result = assistant.interpret_response(text, ALERT)
-                self.assertEqual((result.intent, result.source), ("dismiss", "deterministic fallback"))
+                self.assertEqual((result.intent, result.source), ("dismiss", "clear reply rule"))
+        for text in NOT_CLEARLY_FINE + NO_FINE_PHRASE:
+            with self.subTest(text=text):
+                result = assistant.interpret_response(text, ALERT)
+                self.assertEqual(result.intent, "need_help")
+                self.assertIn(result.source, ("deterministic fallback", "safety rule"))
+
+    def test_an_invalid_model_answer_never_dismisses(self):
+        for text in NO_FINE_PHRASE:
+            with self.subTest(text=text):
+                assistant, _ = self.assistant({"intent": "maybe", "reason": "?"})
+                result = assistant.interpret_response(text, ALERT)
+                self.assertEqual((result.intent, result.source), ("need_help", "deterministic fallback"))
 
 
 if __name__ == "__main__":
