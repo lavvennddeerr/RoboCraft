@@ -1,4 +1,4 @@
-﻿"""Automatic baseline learning and convergence for resting heart-rate profiles."""
+"""Automatic baseline learning and convergence for resting heart-rate profiles."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -33,6 +33,20 @@ class AutoBaselineLearner:
             raise ValueError("min_samples must be at least 2")
         if self.max_samples < self.min_samples:
             raise ValueError("max_samples must be >= min_samples")
+        if self.stable_steps_required < 1:
+            raise ValueError("stable_steps_required must be at least 1")
+        if not (
+            math.isfinite(self.floor_min_bpm)
+            and math.isfinite(self.ceiling_max_bpm)
+            and 0 < self.floor_min_bpm < self.ceiling_max_bpm
+        ):
+            raise ValueError("baseline limits must be positive and increasing")
+        for name in ("max_mean_delta_bpm", "max_std_bpm", "min_half_width_bpm", "std_multiplier"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+        if self.min_half_width_bpm == 0:
+            raise ValueError("min_half_width_bpm must be positive")
 
     @staticmethod
     def _mean(values: List[float]) -> float:
@@ -50,6 +64,10 @@ class AutoBaselineLearner:
         val = float(hr_bpm)
         if not math.isfinite(val) or val <= 0:
             raise ValueError("hr_bpm must be a positive finite number")
+        if not self.floor_min_bpm <= val <= self.ceiling_max_bpm:
+            raise ValueError(
+                f"hr_bpm must be between {self.floor_min_bpm} and {self.ceiling_max_bpm} BPM for calibration"
+            )
 
         self.samples.append(val)
         mean_now = self._mean(self.samples)
@@ -89,12 +107,14 @@ class AutoBaselineLearner:
             raise ValueError("cannot build profile without samples")
         mean_val = self._mean(self.samples)
         std_val = self._std(self.samples, mean_val)
+        if not self.floor_min_bpm <= mean_val <= self.ceiling_max_bpm:
+            raise ValueError(
+                f"baseline mean must be between {self.floor_min_bpm} and {self.ceiling_max_bpm} BPM"
+            )
         half_width = max(self.min_half_width_bpm, self.std_multiplier * std_val)
 
         low_bpm = max(self.floor_min_bpm, mean_val - half_width)
         high_bpm = min(self.ceiling_max_bpm, mean_val + half_width)
-        if not low_bpm < high_bpm:
-            low_bpm = max(self.floor_min_bpm, high_bpm - 2 * self.min_half_width_bpm)
 
         return PatientProfile(
             label=label,
@@ -102,6 +122,14 @@ class AutoBaselineLearner:
             rest_max_bpm=round(high_bpm, 1),
             persist_seconds=self.persist_seconds,
         )
+
+
+def _say(text: str) -> None:
+    """print() that never fails on a console that cannot show some characters (Windows cp1252)."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        print(text.encode("ascii", "replace").decode("ascii"))
 
 
 def run_auto_patient_flow(
@@ -112,16 +140,16 @@ def run_auto_patient_flow(
     learner = AutoBaselineLearner(persist_seconds=persist_seconds)
     for bpm in stream_hr:
         info = learner.feed(bpm)
-        print(
-            f"قراءة #{info['count']}: نبض={info['hr_bpm']} | "
-            f"المتوسط={info['mean_bpm']} | الانحراف={info['std_bpm']} | "
-            f"الثبات={info['stable_streak']}/{learner.stable_steps_required}"
+        _say(
+            f"reading #{info['count']}: hr={info['hr_bpm']} | "
+            f"mean={info['mean_bpm']} | std={info['std_bpm']} | "
+            f"stable={info['stable_streak']}/{learner.stable_steps_required}"
         )
         if info["converged"]:
             profile = info["profile"]
             detector = EmergencyDetector(profile=profile)
-            print(
-                f"--> استقر المتوسط! النطاق الطبيعي المحسوب: "
+            _say(
+                f"--> mean is stable. learned resting range: "
                 f"[{profile.rest_min_bpm} - {profile.rest_max_bpm}] BPM"
             )
             return profile, detector

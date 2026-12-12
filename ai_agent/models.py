@@ -59,11 +59,19 @@ class PatientProfile:
 class Location:
     lat: float
     lon: float
-    source: str  # "simulated", "watch" or "manual"
+    source: str  # "simulated", "browser_gps", "watch" or "manual"
 
     def __post_init__(self) -> None:
-        if not (-90 <= self.lat <= 90 and -180 <= self.lon <= 180):
+        if (
+            isinstance(self.lat, bool)
+            or isinstance(self.lon, bool)
+            or not math.isfinite(self.lat)
+            or not math.isfinite(self.lon)
+            or not (-90 <= self.lat <= 90 and -180 <= self.lon <= 180)
+        ):
             raise ValueError("latitude must be -90..90 and longitude -180..180")
+        if self.source not in ("simulated", "browser_gps", "watch", "manual"):
+            raise ValueError("location source is not supported")
 
     def map_link(self) -> str:
         return (
@@ -104,6 +112,8 @@ class AlertInfo:
     seconds_abnormal: float
     reason: str = "persistent_abnormal_hr"
     safe_range: tuple[float, float] | None = None
+    baseline_kind: str = "normal"
+    trend_bpm: tuple[float, ...] = ()
 
     def describe(self) -> str:
         if self.safe_range is not None:

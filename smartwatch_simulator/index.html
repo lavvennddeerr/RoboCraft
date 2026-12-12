@@ -36,7 +36,7 @@
             <section id="viewHome" class="screen-view active">
               <div class="clock-block">
                 <div id="clockTime" class="clock-time">20:21</div>
-                <div id="clockDate" class="clock-date">الجمعة • 11 ديسمبر</div>
+                <div id="clockDate" class="clock-date"></div>
               </div>
 
               <div class="hr-card">
@@ -48,8 +48,10 @@
                 <canvas id="ppgCanvas" width="210" height="42"></canvas>
                 <div class="activity-row">
                   <span id="activityBadge" class="pill pill-rest">في وضع الراحة</span>
-                  <span id="qualityBadge" class="pill pill-ok">إشارة ممتازة</span>
+                  <span id="qualityBadge" class="pill pill-warning">بانتظار الحساسات</span>
                 </div>
+                <div id="decisionMessage" class="decision-message">بانتظار بيانات الحساسات</div>
+                <div id="locationSource" class="location-source">Fallback / Simulated location</div>
               </div>
 
               <div class="home-actions">
@@ -70,23 +72,26 @@
                 <small>ثانية للرد</small>
               </div>
 
-              <p class="alert-hint">هل أنت بخير؟ سيتم إشعار جهات الاتصال تلقائياً.</p>
+              <p id="alertPrompt" class="alert-hint">هل أنت بخير؟ يمكنك طلب المساعدة أو إلغاء الإنذار.</p>
 
               <div class="btn-stack">
-                <button id="btnCancelExercise" class="btn btn-safe">أنا بخير (كنت أتمرن)</button>
-                <button id="btnCancelFalse" class="btn btn-ghost">إلغاء (إنذار خاطئ)</button>
-                <button id="btnSkipCountdown" class="btn btn-danger-outline">تخطي العدّ الآن ⏭</button>
+                <button id="btnCancelExercise" class="btn btn-safe">إلغاء: كنت أتمرن</button>
+                <button id="btnCancelFalse" class="btn btn-ghost">إلغاء: قراءة خاطئة</button>
+                <button id="btnNeedHelp" class="btn btn-danger-outline">اطلب المساعدة الآن</button>
               </div>
+              <label class="response-label" for="wearerText">أو اكتب ردك:</label>
+              <textarea id="wearerText" maxlength="500" rows="2" placeholder="مثال: صعدت الدرج للتو، أو أشعر بدوار وضيق نفس"></textarea>
+              <button id="btnSubmitText" class="btn btn-ghost">إرسال الرد</button>
             </section>
 
             <!-- الشاشة 3: إشعار جهات الاتصال واختيار المستشفى -->
             <section id="viewEscalation" class="screen-view">
               <div class="esc-banner">
-                <strong>تم إرسال تنبيه الطوارئ</strong>
-                <span>إلى جهات الاتصال + الموقع GPS</span>
+                <strong id="escalationStatus">بانتظار قرار بشري</strong>
+                <span id="escalationDetail">لا يتم الاتصال بأي مستشفى دون موافقتك</span>
               </div>
 
-              <div class="hospital-title">اختر المستشفى للاتصال الآلي:</div>
+              <div class="hospital-title">اختر مستشفى للموافقة على مكالمة تجريبية:</div>
               <div id="hospitalList" class="hospital-list"></div>
 
               <div class="esc-footer">
@@ -99,14 +104,15 @@
               <div class="call-top">
                 <span class="call-pulse"></span>
                 <div>
-                  <div class="call-status">AI يتصل بالمستشفى...</div>
-                  <div id="chosenHospitalName" class="call-hospital">مستشفى الجامعة الأردنية</div>
+                  <div class="call-status">تم تسجيل الموافقة (محاكاة)</div>
+                  <div id="chosenHospitalName" class="call-hospital">—</div>
                 </div>
               </div>
 
               <div id="callScriptBox" class="call-script"></div>
+              <div class="prototype-note">محاكاة فقط: لم يتم إجراء مكالمة هاتفية.</div>
 
-              <button id="btnEndCall" class="btn btn-safe">إنهاء والعودة للساعة</button>
+              <button id="btnEndCall" class="btn btn-safe">إغلاق الحالة</button>
             </section>
 
             <!-- الشاشة 5: إعدادات حدود النبض -->
@@ -115,7 +121,7 @@
               <div class="profile-card">
                 <div class="profile-row">
                   <span>الحد الأدنى:</span>
-                  <strong id="minBpmText">50 BPM</strong>
+                  <strong id="minBpmText">40 BPM</strong>
                 </div>
                 <div class="profile-row">
                   <span>الحد الأقصى:</span>
@@ -123,12 +129,13 @@
                 </div>
                 <div class="profile-row">
                   <span>مدة التأكيد:</span>
-                  <strong>32 ثانية</strong>
+                  <strong id="persistText">30 ثانية</strong>
                 </div>
                 <div class="profile-row">
                   <span>الموقع:</span>
-                  <strong>عمّان (32.55, 35.84)</strong>
+                  <strong id="locationText">موقع تجريبي</strong>
                 </div>
+                <div id="calibrationText" class="calibration-text">الوضع العادي</div>
               </div>
               <button id="btnBackHome" class="btn btn-ghost">رجوع للساعة</button>
             </section>
@@ -152,12 +159,34 @@
       </div>
     </div>
 
-    <!-- شريط تحكم خارجي خفيف للتجربة السريعة -->
+    <div id="backendStatus" class="backend-status">جارٍ الاتصال بالوكيل المحلي...</div>
+
+    <!-- هذه الأزرار تولّد نوافذ حساسات اصطناعية وترسلها إلى الوكيل الخلفي -->
     <aside class="sim-controls">
-      <span class="sim-label">أدوات محاكاة الحساسات:</span>
-      <button id="simNormalBtn" class="ctrl-btn">وضع طبيعي (74 BPM)</button>
-      <button id="simExerciseBtn" class="ctrl-btn">تمرين رياضي (142 BPM + حركة)</button>
-      <button id="simDangerBtn" class="ctrl-btn danger">نبض خطر أثناء الراحة (152 BPM)</button>
+      <span class="sim-label">اختر الوضع:</span>
+      <button id="modeNormalBtn" class="ctrl-btn">عادي (40–120 BPM)</button>
+      <button id="modePatientBtn" class="ctrl-btn">مريض (معايرة تلقائية)</button>
+      <span class="sim-label">بيانات حساسات اصطناعية:</span>
+      <button id="simNormalBtn" class="ctrl-btn">وضع طبيعي (راحة)</button>
+      <button id="simExerciseBtn" class="ctrl-btn">تمرين رياضي (نبض مرتفع + حركة)</button>
+      <button id="simDangerBtn" class="ctrl-btn danger">نبض مرتفع مستمر أثناء الراحة</button>
+      <button id="simResetBtn" class="ctrl-btn">إعادة ضبط</button>
+      <small class="sim-disclaimer">بيانات مولّدة؛ لا يوجد اتصال بساعة حقيقية. المكالمات تجريبية فقط.</small>
+    </aside>
+
+    <!-- لوحة التحكيم: أدخل نبضاً واعرف دلالته لهذا المستخدم -->
+    <aside class="jury-panel">
+      <span class="sim-label">لوحة التحكيم:</span>
+      <select id="juryUser">
+        <option value="normal">مستخدم عادي</option>
+        <option value="patient">مستخدم مريض</option>
+      </select>
+      <input id="juryBpm" type="number" min="20" max="250" placeholder="النبض مثال: 160" />
+      <label id="juryBaselineBox" class="sim-label" hidden>نبضه المعتاد في الراحة
+        <input id="juryBaseline" type="number" min="40" max="150" value="100" />
+      </label>
+      <button id="juryRun" class="ctrl-btn">حلّل</button>
+      <div id="juryResult" class="jury-result" role="status"></div>
     </aside>
   </main>
 

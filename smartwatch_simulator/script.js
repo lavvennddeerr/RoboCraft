@@ -1,28 +1,38 @@
 const state = {
   hr: 74,
   moving: false,
-  countdown: 30,
-  timerId: null,
   wavePhase: 0,
-  wearerName: "هدى",
-  locationText: "عمّان (32.5556, 35.8469)",
-  hospitals: [
-    { id: 1, name: "1. مستشفى الجامعة الأردنية", dist: "1.4 كم" },
-    { id: 2, name: "2. المركز العربي الطبي", dist: "2.6 كم" },
-    { id: 3, name: "3. مستشفى الإسراء", dist: "3.3 كم" },
-  ],
+  streamTimer: null,
+  sending: false,
+  snapshot: null,
+  location: null,
+  geolocationWatchId: null,
+  geolocationActive: false,
+  geoError: "",
+  view: "home",
+  deadlineAt: null,
+  resetting: false,
+  answered: false,
 };
 
-const watchScreen = document.getElementById("watchScreen");
-const statusDot = document.getElementById("statusDot");
-const statusLabel = document.getElementById("statusLabel");
-const hrValue = document.getElementById("hrValue");
-const alertHrValue = document.getElementById("alertHrValue");
-const activityBadge = document.getElementById("activityBadge");
-const countdownNum = document.getElementById("countdownNum");
-const hospitalList = document.getElementById("hospitalList");
-const chosenHospitalName = document.getElementById("chosenHospitalName");
-const callScriptBox = document.getElementById("callScriptBox");
+const elements = {
+  watchScreen: document.getElementById("watchScreen"),
+  statusDot: document.getElementById("statusDot"),
+  statusLabel: document.getElementById("statusLabel"),
+  hrValue: document.getElementById("hrValue"),
+  alertHrValue: document.getElementById("alertHrValue"),
+  activityBadge: document.getElementById("activityBadge"),
+  qualityBadge: document.getElementById("qualityBadge"),
+  countdownNum: document.getElementById("countdownNum"),
+  hospitalList: document.getElementById("hospitalList"),
+  chosenHospitalName: document.getElementById("chosenHospitalName"),
+  callScriptBox: document.getElementById("callScriptBox"),
+  backendStatus: document.getElementById("backendStatus"),
+  decisionMessage: document.getElementById("decisionMessage"),
+  escalationStatus: document.getElementById("escalationStatus"),
+  escalationDetail: document.getElementById("escalationDetail"),
+  calibrationText: document.getElementById("calibrationText"),
+};
 
 const views = {
   home: document.getElementById("viewHome"),
@@ -33,111 +43,577 @@ const views = {
 };
 
 function showView(name) {
-  Object.entries(views).forEach(([key, el]) => {
-    el.classList.toggle("active", key === name);
+  state.view = name;
+  Object.entries(views).forEach(([key, element]) => {
+    element.classList.toggle("active", key === name);
   });
-
   document.querySelectorAll(".dot").forEach((dot) => {
     dot.classList.toggle("active", dot.dataset.dot === name);
   });
-
-  const isAlertState = name === "alert" || name === "escalation";
-  watchScreen.classList.toggle("state-alert", isAlertState);
-  statusDot.classList.toggle("danger", isAlertState);
-  statusLabel.textContent = isAlertState ? "EMERGENCY" : "LIVE GUARD";
+  const isEmergency = name === "alert" || name === "escalation";
+  elements.watchScreen.classList.toggle("state-alert", isEmergency);
+  elements.statusDot.classList.toggle("danger", isEmergency);
 }
 
 function updateClock() {
   const now = new Date();
-  const hh = String(now.getHours()).padStart(2, "0");
-  const mm = String(now.getMinutes()).padStart(2, "0");
-  document.getElementById("clockTime").textContent = `${hh}:${mm}`;
+  document.getElementById("clockTime").textContent =
+    `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const weekday = now.toLocaleDateString("ar", { weekday: "long" });
+  const dayMonth = now.toLocaleDateString("ar", { day: "numeric", month: "long" });
+  document.getElementById("clockDate").textContent = `${weekday} • ${dayMonth}`;
 }
 
 function setVitals(hr, moving) {
   state.hr = hr;
   state.moving = moving;
-  hrValue.textContent = hr;
-  alertHrValue.textContent = hr;
+  elements.hrValue.textContent = Math.round(hr);
+  elements.alertHrValue.textContent = Math.round(hr);
+  elements.activityBadge.textContent = moving ? "حركة / تمرين" : "في وضع الراحة";
+  elements.activityBadge.className = moving ? "pill pill-move" : "pill pill-rest";
+}
 
-  if (moving) {
-    activityBadge.textContent = "حركة / تمرين";
-    activityBadge.className = "pill pill-move";
-  } else {
-    activityBadge.textContent = "في وضع الراحة";
-    activityBadge.className = "pill pill-rest";
+/* ---------------- location ---------------- */
+
+const GEO_ERRORS = {
+  1: "permission denied",
+  2: "position unavailable (is Windows Location turned on?)",
+  3: "timed out",
+};
+
+function setLocation(location) {
+  state.location = location;
+  const live = location.source === "browser_gps";
+  const sourceLabel = live
+    ? "Live GPS"
+    : `Fallback / Simulated${state.geoError ? ` (${state.geoError})` : ""}`;
+  document.getElementById("locationSource").textContent =
+    `${sourceLabel} • ${location.lat.toFixed(4)}, ${location.lon.toFixed(4)}`;
+  document.getElementById("locationText").textContent =
+    `${location.lat.toFixed(4)}, ${location.lon.toFixed(4)} (${sourceLabel})`;
+}
+
+function useFallbackLocation(error) {
+  const message =
+    typeof error === "string"
+      ? error
+      : error && error.code
+        ? GEO_ERRORS[error.code] || error.message
+        : "";
+  // A timeout or a temporarily unavailable position while GPS is already working is not a
+  // reason to jump to the simulated location: keep the last real fix, the watch keeps running.
+  if (state.geolocationActive && error && error.code && error.code !== 1) {
+    console.warn("Geolocation hiccup, keeping last GPS fix:", message);
+    return;
   }
-}
-
-function stopCountdown() {
-  if (state.timerId !== null) {
-    clearInterval(state.timerId);
-    state.timerId = null;
+  state.geolocationActive = false;
+  state.geoError = message;
+  console.warn("Geolocation fallback:", state.geoError, error);
+  if (state.geolocationWatchId !== null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(state.geolocationWatchId);
+    state.geolocationWatchId = null;
   }
+  const fallback = state.snapshot && state.snapshot.fallback_location;
+  if (fallback) setLocation(fallback);
+  if (error && error.code && error.code !== 1) setTimeout(startGeolocation, 15000);
 }
 
-function triggerEmergencyAlert(hr = 152) {
-  stopCountdown();
-  setVitals(hr, false);
-  state.countdown = 30;
-  countdownNum.textContent = state.countdown;
-  showView("alert");
-
-  state.timerId = setInterval(() => {
-    state.countdown -= 1;
-    countdownNum.textContent = state.countdown;
-    if (state.countdown <= 0) {
-      stopCountdown();
-      openEscalationScreen();
-    }
-  }, 1000);
-}
-
-function openEscalationScreen() {
-  hospitalList.innerHTML = "";
-  state.hospitals.forEach((h) => {
-    const btn = document.createElement("button");
-    btn.className = "hospital-item";
-    btn.innerHTML = `<span>${h.name}</span><span class="hospital-dist">${h.dist}</span>`;
-    btn.addEventListener("click", () => startAiHospitalCall(h));
-    hospitalList.appendChild(btn);
+function acceptBrowserPosition(position) {
+  const coordinates = position.coords;
+  if (!Number.isFinite(coordinates.latitude) || !Number.isFinite(coordinates.longitude)) {
+    useFallbackLocation("invalid coordinates received");
+    return;
+  }
+  state.geolocationActive = true;
+  state.geoError = "";
+  setLocation({
+    lat: coordinates.latitude,
+    lon: coordinates.longitude,
+    source: "browser_gps",
   });
+  if (state.geolocationWatchId === null) {
+    try {
+      state.geolocationWatchId = navigator.geolocation.watchPosition(
+        acceptBrowserPosition,
+        useFallbackLocation,
+        { enableHighAccuracy: false, maximumAge: 30000, timeout: 30000 },
+      );
+    } catch {
+      useFallbackLocation("could not start location watching");
+    }
+  }
+}
+
+function startGeolocation() {
+  if (!navigator.geolocation) {
+    useFallbackLocation("geolocation not supported");
+    return;
+  }
+  if (!window.isSecureContext) {
+    useFallbackLocation("open the page via 127.0.0.1 or localhost");
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    acceptBrowserPosition,
+    useFallbackLocation,
+    { enableHighAccuracy: false, maximumAge: 30000, timeout: 20000 },
+  );
+}
+
+/* ---------------- backend calls ---------------- */
+
+async function postJson(path, data) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+  applySnapshot(payload);
+  return payload;
+}
+
+let renderedHospitalsKey = "";
+
+function renderHospitals(hospitals) {
+  const key = JSON.stringify(hospitals);
+  if (key === renderedHospitalsKey) return;
+  renderedHospitalsKey = key;
+  elements.hospitalList.replaceChildren();
+  hospitals.forEach((hospital, index) => {
+    const button = document.createElement("button");
+    button.className = "hospital-item";
+    button.type = "button";
+    const name = document.createElement("span");
+    name.textContent = hospital.name;
+    const detail = document.createElement("span");
+    detail.className = "hospital-dist";
+    const emergency = hospital.emergency === true ? " • طوارئ" : "";
+    detail.textContent = `${hospital.distance_km} كم${emergency} • موافقة على اتصال تجريبي`;
+    button.append(name, detail);
+    button.addEventListener("click", () => {
+      postJson("/api/hospital-approval", { approved: true, hospital_index: index })
+        .catch(showError);
+    });
+    elements.hospitalList.appendChild(button);
+  });
+}
+
+function showProcessing() {
+  elements.escalationStatus.textContent = "جارٍ المعالجة…";
+  elements.escalationDetail.textContent = "نبحث عن أقرب مستشفى إن لزم";
+  elements.hospitalList.replaceChildren();
+  renderedHospitalsKey = "";
   showView("escalation");
 }
 
-function startAiHospitalCall(hospital) {
-  chosenHospitalName.textContent = hospital.name.replace(/^\d+\.\s*/, "");
-  callScriptBox.textContent =
-    `"مرحباً، هذا بلاغ طوارئ آلي من Live Guard AI. المريضة ${state.wearerName} تعاني من تسارع نبض مستمر أثناء الراحة بمعدل ${state.hr} نبضة/دقيقة. الموقع الحالي: ${state.locationText}. يرجى إرسال إسعاف."`;
-  showView("call");
+function applySnapshot(snapshot) {
+  state.snapshot = snapshot;
+  if (snapshot.phase !== "wearer_check") state.answered = false;
+
+  if (!state.geolocationActive && snapshot.fallback_location) {
+    setLocation(snapshot.fallback_location);
+  } else if (snapshot.location && state.geolocationActive) {
+    setLocation(state.location);
+  }
+  const llmText = snapshot.llm && snapshot.llm.enabled
+    ? "local LLM enabled"
+    : snapshot.llm && snapshot.llm.warning
+      ? snapshot.llm.warning
+      : "LLM fallback active";
+  elements.backendStatus.textContent =
+    `الوكيل متصل • ${snapshot.notifications} • ${snapshot.call_mode} • ${llmText}`;
+  elements.statusLabel.textContent =
+    snapshot.phase === "wearer_check" || snapshot.phase === "approval"
+      ? "EMERGENCY"
+      : snapshot.phase === "calibrating"
+        ? "CALIBRATING"
+        : "LIVE GUARD";
+
+  if (snapshot.hr_bpm !== null) {
+    setVitals(snapshot.hr_bpm, snapshot.movement_g >= 0.1);
+  }
+  const qualityNames = {
+    ok: "إشارة واضحة",
+    no_clear_pulse: "إشارة غير واضحة",
+    invalid_values: "قيم غير صالحة",
+    waiting: "بانتظار الحساسات",
+  };
+  elements.qualityBadge.textContent = qualityNames[snapshot.quality] || snapshot.quality;
+  elements.qualityBadge.className =
+    snapshot.quality === "ok" ? "pill pill-ok" : "pill pill-warning";
+  elements.decisionMessage.textContent =
+    snapshot.message || (snapshot.phase === "calibrating" ? "جارٍ تعلم خط الأساس" : "بانتظار بيانات الحساسات");
+
+  // the countdown number is driven by a local timer (see the interval at the bottom)
+  state.deadlineAt =
+    snapshot.countdown_seconds === null ? null : performance.now() + snapshot.countdown_seconds * 1000;
+
+  if (snapshot.calibration) {
+    const skipped = snapshot.calibration.skipped
+      ? ` (تم تجاهل ${snapshot.calibration.skipped} قراءة خارج نطاق المعايرة)`
+      : "";
+    elements.calibrationText.textContent = snapshot.calibration.converged
+      ? `تمت المعايرة: ${snapshot.profile.rest_min_bpm}–${snapshot.profile.rest_max_bpm} BPM`
+      : `المعايرة: ${snapshot.calibration.count}/${snapshot.calibration.minimum} قراءة، ثبات ${snapshot.calibration.stable_streak}/${snapshot.calibration.required_stable_steps}${skipped}`;
+  } else {
+    elements.calibrationText.textContent = "الوضع العادي";
+  }
+  if (snapshot.limits) {
+    const low = Math.round(snapshot.limits.rest_min_bpm);
+    const high = Math.round(snapshot.limits.rest_max_bpm);
+    document.getElementById("minBpmText").textContent = `${low} BPM`;
+    document.getElementById("maxBpmText").textContent = `${high} BPM`;
+    document.getElementById("persistText").textContent =
+      `${Math.round(snapshot.limits.persist_seconds)} ثانية`;
+    if (snapshot.mode === "normal") {
+      document.getElementById("modeNormalBtn").textContent = `عادي (${low}–${high} BPM)`;
+    }
+  }
+
+  if (snapshot.phase === "wearer_check") {
+    document.getElementById("alertPrompt").textContent = snapshot.prompt;
+    if (!state.answered) showView("alert");
+  } else if (snapshot.phase === "approval") {
+    elements.escalationStatus.textContent = "مطلوب قرار بشري";
+    elements.escalationDetail.textContent = snapshot.prompt;
+    renderHospitals(snapshot.hospitals);
+    showView("escalation");
+  } else if (
+    snapshot.phase === "processing" &&
+    (state.view === "alert" || state.view === "escalation")
+  ) {
+    showProcessing();
+  } else if (snapshot.phase === "complete") {
+    stopStream();
+    const result = snapshot.result;
+    if (result && result.outcome === "dismissed") {
+      showView("home");
+      if (!state.resetting) {
+        state.resetting = true;
+        postJson("/api/clear-case", {})
+          .then(() => { vitals.setScenario("rest"); startStream(); })
+          .catch(showError)
+          .finally(() => { state.resetting = false; });
+      }
+    } else if (result && result.outcome === "hospital_called") {
+      elements.chosenHospitalName.textContent = result.hospital || "المستشفى المختار";
+      elements.callScriptBox.textContent =
+        result.call_script || "تم تسجيل اتصال تجريبي بعد الموافقة.";
+      showView("call");
+    } else {
+      elements.escalationStatus.textContent = "انتهى الإجراء";
+      elements.escalationDetail.textContent =
+        result ? `النتيجة: ${result.outcome}` : "لم يتم إنشاء نتيجة للحالة";
+      elements.hospitalList.replaceChildren();
+      renderedHospitalsKey = "";
+      showView("escalation");
+    }
+  } else if (snapshot.phase === "error") {
+    stopStream();
+    elements.escalationStatus.textContent = "تعذّر إكمال الإجراء";
+    elements.escalationDetail.textContent = snapshot.error || "خطأ غير معروف";
+    elements.hospitalList.replaceChildren();
+    renderedHospitalsKey = "";
+    showView("escalation");
+  } else if (!views.profile.classList.contains("active")) {
+    showView("home");
+  }
+
+  if (snapshot.error) showError(new Error(snapshot.error));
+  if (snapshot.audit_error) showError(new Error(snapshot.audit_error));
 }
 
-function resetToNormal() {
-  stopCountdown();
-  setVitals(74, false);
-  showView("home");
+function showError(error) {
+  elements.backendStatus.textContent = `خطأ: ${error.message}`;
+  elements.backendStatus.classList.add("error");
 }
 
-/* رسم موجة نبض PPG متحركة داخل شاشة الساعة */
+function clearError() {
+  elements.backendStatus.classList.remove("error");
+}
+
+/* ---------------- realistic vitals generator ----------------
+   Nothing here is a fixed number: each session picks its own resting heart rate,
+   which then drifts slowly. Heart rate follows the scenario gradually (not instantly),
+   with breathing and beat-to-beat variability. The backend estimates the displayed BPM
+   from this signal, the same way it would from a real watch. */
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+
+class Vitals {
+  constructor() {
+    this.rest = rand(58, 80);
+    this.hr = this.rest;
+    this.base = this.rest;
+    this.tau = 20;
+    this.wander = 0;
+    this.hrv = 0;
+    this.move = 0.012;
+    this.moveTarget = 0.012;
+    this.cad = rand(1.6, 2.1);
+    this.respHz = rand(0.2, 0.3);
+    this.cardiac = Math.random();
+    this.resp = Math.random();
+    this.t = 0;
+    this.ppg = [];
+    this.ax = [];
+    this.ay = [];
+    this.az = [];
+    this.fill(8);
+  }
+
+  setScenario(name) {
+    if (name === "rest") {
+      this.base = this.rest;
+      this.moveTarget = 0.012;
+      this.tau = 25;
+    } else if (name === "exercise") {
+      this.base = this.rest + rand(55, 95);
+      this.moveTarget = rand(0.35, 0.8);
+      this.tau = 12;
+    } else if (name === "danger") {
+      this.base = rand(135, 172);
+      this.moveTarget = 0.012;
+      this.tau = 6;
+    }
+  }
+
+  tick(dt) {
+    this.wander += (-this.wander / 60) * dt + gauss() * 0.35 * Math.sqrt(dt);
+    this.hrv += (-this.hrv / 4) * dt + gauss() * 0.9 * Math.sqrt(dt);
+    this.hr += ((this.base + this.wander - this.hr) * dt) / this.tau;
+    this.move += ((this.moveTarget - this.move) * dt) / 4;
+    this.resp += this.respHz * dt;
+    const rsa = 2 * Math.sin(2 * Math.PI * this.resp) * (1 - Math.min(1, this.move * 1.5));
+    this.cardiac = (this.cardiac + (Math.max(35, this.hr + this.hrv + rsa) / 60) * dt) % 1;
+  }
+
+  fill(seconds) {
+    const samples = Math.round(seconds * 64);
+    for (let i = 0; i < samples; i += 1) {
+      this.tick(1 / 64);
+      const phase = this.cardiac * 2 * Math.PI;
+      const step = Math.sin(2 * Math.PI * this.cad * this.t);
+      this.ppg.push(
+        Math.sin(phase) + 0.25 * Math.sin(2 * phase + 0.8) +
+        0.2 * this.move * step +
+        0.2 * Math.sin(2 * Math.PI * 0.2 * this.t) +
+        gauss() * 0.04,
+      );
+      if (i % 2 === 0) {
+        this.ax.push(this.move * step + gauss() * 0.008);
+        this.ay.push(0.5 * this.move * step + gauss() * 0.008);
+        this.az.push(1 + this.move * step + gauss() * 0.008);
+      }
+      this.t += 1 / 64;
+    }
+    this.ppg = this.ppg.slice(-512);
+    this.ax = this.ax.slice(-256);
+    this.ay = this.ay.slice(-256);
+    this.az = this.az.slice(-256);
+  }
+}
+
+const vitals = new Vitals();
+
+function makeSensorWindow() {
+  return {
+    source: "synthetic",
+    timestamp: new Date(Date.now() - 8000).toISOString(),
+    ppg: vitals.ppg.slice(),
+    acc_x: vitals.ax.slice(),
+    acc_y: vitals.ay.slice(),
+    acc_z: vitals.az.slice(),
+    location: state.location || (state.snapshot && state.snapshot.fallback_location),
+  };
+}
+
+async function sendSensorWindow() {
+  if (state.sending) return;
+  state.sending = true;
+  try {
+    clearError();
+    await postJson("/api/window", makeSensorWindow());
+  } catch (error) {
+    showError(error);
+  } finally {
+    state.sending = false;
+  }
+}
+
+function stopStream() {
+  if (state.streamTimer !== null) {
+    clearInterval(state.streamTimer);
+    state.streamTimer = null;
+  }
+}
+
+function startStream() {
+  if (state.streamTimer !== null) return;
+  const tick = () => {
+    vitals.fill(2);
+    sendSensorWindow();
+  };
+  tick();
+  state.streamTimer = setInterval(tick, 2000);
+}
+
+async function setScenario(name) {
+  try {
+    const phase = state.snapshot && state.snapshot.phase;
+    if (phase === "complete" || phase === "error") await postJson("/api/clear-case", {});
+    vitals.setScenario(name);
+    startStream();
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function resetAll() {
+  postJson("/api/reset", {})
+    .then(() => { vitals.setScenario("rest"); startStream(); })
+    .catch(showError);
+}
+
+// Close a finished case but keep the mode and any calibrated profile.
+function closeCase() {
+  postJson("/api/clear-case", {})
+    .then(() => { vitals.setScenario("rest"); startStream(); })
+    .catch(showError);
+}
+
+function answerWearer(payload, nextView) {
+  state.answered = true; // switch screens right away, don't wait for the server
+  if (nextView === "processing") showProcessing();
+  else showView(nextView);
+  postJson("/api/wearer-response", payload).catch((error) => {
+    state.answered = false;
+    showError(error);
+  });
+}
+
+/* ---------------- polling ---------------- */
+
+async function pollState() {
+  try {
+    const response = await fetch("/api/state", { cache: "no-store" });
+    if (!response.ok) throw new Error(`تعذر قراءة حالة الوكيل (${response.status})`);
+    const snapshot = await response.json();
+    clearError();
+    applySnapshot(snapshot);
+  } catch (error) {
+    showError(error);
+  }
+}
+
+async function pollLoop() {
+  await pollState();
+  const busy = state.snapshot &&
+    ["wearer_check", "approval", "processing"].includes(state.snapshot.phase);
+  setTimeout(pollLoop, busy ? 300 : 1200);
+}
+
+/* ---------------- buttons ---------------- */
+
+document.getElementById("btnTriggerAlert").addEventListener("click", () => setScenario("danger"));
+document.getElementById("sideBtn").addEventListener("click", () => setScenario("danger"));
+document.getElementById("simNormalBtn").addEventListener("click", () => setScenario("rest"));
+document.getElementById("simExerciseBtn").addEventListener("click", () => setScenario("exercise"));
+document.getElementById("simDangerBtn").addEventListener("click", () => setScenario("danger"));
+["crownBtn", "simResetBtn"].forEach((id) =>
+  document.getElementById(id).addEventListener("click", resetAll));
+document.getElementById("btnEndCall").addEventListener("click", closeCase);
+
+document.getElementById("btnOpenProfile").addEventListener("click", () => showView("profile"));
+document.getElementById("btnBackHome").addEventListener("click", () => showView("home"));
+
+document.getElementById("btnCancelExercise").addEventListener("click", () =>
+  answerWearer({ kind: "dismiss", reason: "exercise" }, "home"));
+document.getElementById("btnCancelFalse").addEventListener("click", () =>
+  answerWearer({ kind: "dismiss", reason: "false_reading" }, "home"));
+document.getElementById("btnNeedHelp").addEventListener("click", () =>
+  answerWearer({ kind: "need_help" }, "processing"));
+document.getElementById("btnSubmitText").addEventListener("click", () => {
+  const input = document.getElementById("wearerText");
+  if (!input.value.trim()) return;
+  answerWearer({ kind: "text", text: input.value }, "processing");
+  input.value = "";
+});
+
+// typing extends the countdown: a person who is typing is clearly responsive
+let lastKeepAlive = 0;
+document.getElementById("wearerText").addEventListener("input", () => {
+  if (Date.now() - lastKeepAlive < 3000) return;
+  lastKeepAlive = Date.now();
+  fetch("/api/wearer-activity", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  }).catch(() => {});
+});
+
+document.getElementById("btnRefuseCall").addEventListener("click", () => {
+  postJson("/api/hospital-approval", { approved: false }).catch(showError);
+});
+
+document.getElementById("modeNormalBtn").addEventListener("click", () => {
+  postJson("/api/mode", { mode: "normal" }).catch(showError);
+});
+document.getElementById("modePatientBtn").addEventListener("click", () => {
+  postJson("/api/mode", { mode: "patient" }).catch(showError);
+});
+
+/* ---------------- jury panel ---------------- */
+
+const juryUser = document.getElementById("juryUser");
+juryUser.addEventListener("change", () => {
+  document.getElementById("juryBaselineBox").hidden = juryUser.value !== "patient";
+});
+document.getElementById("juryRun").addEventListener("click", async () => {
+  const out = document.getElementById("juryResult");
+  try {
+    const response = await fetch("/api/assess", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_type: juryUser.value,
+        bpm: Number(document.getElementById("juryBpm").value),
+        baseline: Number(document.getElementById("juryBaseline").value),
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    const names = { high: "مرتفع", low: "منخفض", normal: "طبيعي" };
+    out.className = `jury-result ${result.verdict}`;
+    out.textContent =
+      `${juryUser.selectedOptions[0].text} • ${result.bpm} BPM ← ${names[result.verdict]} ` +
+      `(النطاق الآمن لهذا المستخدم أثناء الراحة: ${result.range[0]}–${result.range[1]})`;
+  } catch (error) {
+    out.className = "jury-result high";
+    out.textContent = error.message;
+  }
+});
+
+/* ---------------- PPG wave on the watch face ---------------- */
+
 const canvas = document.getElementById("ppgCanvas");
 const ctx = canvas.getContext("2d");
 
 function drawPpgWave() {
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-
+  const width = canvas.width;
+  const height = canvas.height;
+  ctx.clearRect(0, 0, width, height);
   ctx.strokeStyle = state.hr > 125 && !state.moving ? "#f87171" : "#38bdf8";
   ctx.lineWidth = 2;
   ctx.beginPath();
-
-  const speed = (state.hr / 60) * 0.14;
-  state.wavePhase += speed;
-
-  for (let x = 0; x < w; x++) {
-    const t = (x * 0.08) - state.wavePhase;
+  state.wavePhase += (state.hr / 60) * 0.14;
+  for (let x = 0; x < width; x += 1) {
+    const t = x * 0.08 - state.wavePhase;
     const beat = Math.sin(t) + 0.45 * Math.sin(2 * t);
-    const y = h / 2 - beat * 11;
+    const y = height / 2 - beat * 11;
     if (x === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
@@ -145,38 +621,17 @@ function drawPpgWave() {
   requestAnimationFrame(drawPpgWave);
 }
 
-/* ربط الأزرار داخل الساعة وخارجها */
-document.getElementById("btnTriggerAlert").addEventListener("click", () => triggerEmergencyAlert(152));
-document.getElementById("sideBtn").addEventListener("click", () => triggerEmergencyAlert(156));
-document.getElementById("crownBtn").addEventListener("click", resetToNormal);
-
-document.getElementById("btnOpenProfile").addEventListener("click", () => showView("profile"));
-document.getElementById("btnBackHome").addEventListener("click", () => showView("home"));
-
-document.getElementById("btnCancelExercise").addEventListener("click", () => {
-  stopCountdown();
-  setVitals(138, true);
-  showView("home");
-});
-
-document.getElementById("btnCancelFalse").addEventListener("click", resetToNormal);
-document.getElementById("btnSkipCountdown").addEventListener("click", () => {
-  stopCountdown();
-  openEscalationScreen();
-});
-
-document.getElementById("btnRefuseCall").addEventListener("click", resetToNormal);
-document.getElementById("btnEndCall").addEventListener("click", resetToNormal);
-
-/* أزرار المحاكاة الخارجية */
-document.getElementById("simNormalBtn").addEventListener("click", resetToNormal);
-document.getElementById("simExerciseBtn").addEventListener("click", () => {
-  stopCountdown();
-  setVitals(142, true);
-  showView("home");
-});
-document.getElementById("simDangerBtn").addEventListener("click", () => triggerEmergencyAlert(152));
+/* ---------------- start ---------------- */
 
 updateClock();
 setInterval(updateClock, 1000);
+setInterval(() => {
+  if (state.deadlineAt !== null) {
+    elements.countdownNum.textContent =
+      Math.max(0, Math.ceil((state.deadlineAt - performance.now()) / 1000));
+  }
+}, 200);
+pollLoop();
+startGeolocation();
+startStream();
 drawPpgWave();

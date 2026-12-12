@@ -1,0 +1,848 @@
+"""Local HTTP bridge between the smartwatch simulator and the emergency agent.
+
+Run with ``python -m ai_agent.simulator`` and open http://127.0.0.1:8765.
+The browser sends generated sensor windows; this bridge is for demonstrations, not a wearable.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import threading
+import time
+from datetime import datetime
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from ai_agent.agent import CaseResult, EmergencyAgent, LOG_PATH, Outcome, write_case
+from ai_agent.calibration import AutoBaselineLearner
+from ai_agent.detector import Decision, EmergencyDetector
+from ai_agent.interaction import ApprovalResult, Interaction, UserResponse
+from ai_agent.llm import TriageAssistant
+from ai_agent.live_tools import FallbackFinder, NominatimFinder, NtfyNotifier
+from ai_agent.models import AlertInfo, Contact, Hospital, Location, haversine_km
+from ai_agent.settings import Settings, load_settings
+from ai_agent.tools import (
+    DryRunCaller,
+    DryRunSmsSender,
+    OpenStreetMapFinder,
+)
+from data_processing.features import features_from_window
+from data_processing.hr_estimator import HeartRateEstimator
+from data_processing.signal_quality import assess, inputs_from_features
+from shared.sensor_window import SensorWindow
+
+SIMULATOR_DIR = Path(__file__).resolve().parents[1] / "smartwatch_simulator"
+MAX_BODY_BYTES = 1_000_000
+JURY_BASELINE_MIN, JURY_BASELINE_MAX = 40, 150
+DISMISS_REASONS = {
+    "fine": "I am fine",
+    "exercise": "I was exercising",
+    "false_reading": "The reading was wrong",
+    "other": "Other",
+}
+
+
+class PrefetchFinder:
+    """Looks for hospitals while the wearer countdown runs, so the list is ready when approval starts."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self._cache: tuple[Location, list[Hospital] | None] | None = None
+        self._lock = threading.Lock()
+
+    def prefetch(self, location: Location) -> None:
+        def work() -> None:
+            try:
+                found = self.inner.find(location, limit=5)
+            except Exception:
+                found = None
+            with self._lock:
+                self._cache = (location, found)
+
+        threading.Thread(target=work, daemon=True, name="hospital-prefetch").start()
+
+    def find(self, location: Location, limit: int = 5) -> list[Hospital]:
+        with self._lock:
+            cached = self._cache
+        if (
+            cached
+            and cached[1]
+            and haversine_km(location.lat, location.lon, cached[0].lat, cached[0].lon) < 1.0
+        ):
+            return cached[1][:limit]
+        return self.inner.find(location, limit)
+
+
+class SimulatorInteraction(Interaction):
+    """Wait for wearer and approver choices made in the browser."""
+
+    def __init__(self, runtime: SimulatorRuntime) -> None:
+        self.runtime = runtime
+
+    def ask_wearer(self, text: str, seconds: float) -> UserResponse | None:
+        runtime = self.runtime
+        with runtime._condition:
+            runtime._phase = "wearer_check"
+            runtime._prompt = text
+            runtime._wearer_started = time.monotonic()
+            runtime._deadline = runtime._wearer_started + seconds
+            runtime._pending = "wearer"
+            runtime._wearer_response = None
+            runtime._condition.notify_all()
+            while runtime._pending == "wearer":
+                remaining = runtime._deadline - time.monotonic()
+                if remaining <= 0:
+                    runtime._pending = None
+                    break
+                runtime._condition.wait(remaining)
+            response = runtime._wearer_response
+            runtime._deadline = None
+            runtime._prompt = ""
+            if runtime._phase == "wearer_check":
+                runtime._phase = "processing"
+            return response
+
+    def ask_approval(
+        self, text: str, hospitals: list[Hospital], seconds: float
+    ) -> ApprovalResult | None:
+        runtime = self.runtime
+        with runtime._condition:
+            runtime._phase = "approval"
+            runtime._prompt = text
+            runtime._hospitals = list(hospitals)
+            runtime._deadline = time.monotonic() + seconds
+            runtime._pending = "approval"
+            runtime._approval_response = None
+            runtime._condition.notify_all()
+            while runtime._pending == "approval":
+                remaining = runtime._deadline - time.monotonic()
+                if remaining <= 0:
+                    runtime._pending = None
+                    break
+                runtime._condition.wait(remaining)
+            response = runtime._approval_response
+            runtime._deadline = None
+            runtime._prompt = ""
+            runtime._hospitals = []
+            if runtime._phase == "approval":
+                runtime._phase = "processing"
+            return response
+
+
+class SimulatorRuntime:
+    """Owns the estimator, detector and emergency workflow for one local simulator session."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        estimator: Any,
+        finder: Any,
+        sms: Any,
+        caller: Any,
+        detector: EmergencyDetector | None = None,
+        log_path: Path = LOG_PATH,
+        assistant: TriageAssistant | None = None,
+    ) -> None:
+        self.settings = settings
+        self.estimator = estimator
+        self.finder = finder
+        self.sms = sms
+        self.caller = caller
+        # The normal-mode limits come from settings (PATIENT_REST_* in .env) unless a detector
+        # with its own profile was given.
+        self._base_profile = (
+            detector.profile if detector is not None and detector.profile is not None
+            else settings.patient_profile
+        )
+        self.detector = detector or EmergencyDetector()
+        self.detector.profile = self._base_profile
+        self.log_path = log_path
+        self.assistant = assistant or TriageAssistant()
+
+        self._condition = threading.Condition(threading.RLock())
+        self._mode = "normal"
+        self._phase = "normal"
+        self._pending: str | None = None
+        self._deadline: float | None = None
+        self._wearer_started = 0.0
+        self._prompt = ""
+        self._hospitals: list[Hospital] = []
+        self._wearer_response: UserResponse | None = None
+        self._approval_response: ApprovalResult | None = None
+        self._learner: AutoBaselineLearner | None = None
+        self._calibration_skipped = 0
+        self._profile = None
+        self._current_location = settings.location
+        self._alert_info: AlertInfo | None = None
+        self._hr_history: list[float] = []
+        self._response_source: str | None = None
+        self._response_warning: str | None = None
+        self._last_decision: Decision | None = None
+        self._last_hr: float | None = None
+        self._last_movement: float | None = None
+        self._last_quality: str = "waiting"
+        self._last_window_time: str | None = None
+        self._case_result: CaseResult | None = None
+        self._call_script: str | None = None
+        self._case_error: str | None = None
+        self._audit_error: str | None = None
+        self._agent_thread: threading.Thread | None = None
+        self.interaction = SimulatorInteraction(self)
+
+    @classmethod
+    def create_default(cls) -> SimulatorRuntime:
+        settings = load_settings()
+        if os.environ.get("SIMULATOR_ENABLE_NTFY", "").strip().lower() == "true":
+            notifier = NtfyNotifier(os.environ.get("NTFY_TOPIC") or None)
+            settings = Settings(
+                wearer_name="the wearer",
+                contacts=(Contact("Topic subscribers", "+962790000000"),),
+                location=settings.location,
+                countdown_seconds=settings.countdown_seconds,
+                approval_seconds=settings.approval_seconds,
+                patient_profile=settings.patient_profile,
+            )
+            sms = notifier
+        else:
+            sms = DryRunSmsSender()
+
+        finder = PrefetchFinder(
+            FallbackFinder(
+                (
+                    OpenStreetMapFinder(timeout=8.0, radii_km=(5.0, 15.0)),
+                    NominatimFinder(),
+                )
+            )
+        )
+        return cls(
+            settings,
+            HeartRateEstimator(),
+            finder,
+            sms,
+            DryRunCaller(),
+            assistant=TriageAssistant.from_env(),
+        )
+
+    def select_mode(self, mode: str) -> dict[str, Any]:
+        if mode not in ("normal", "patient"):
+            raise ValueError("mode must be 'normal' or 'patient'")
+        with self._condition:
+            if self._worker_running():
+                raise RuntimeError("cannot change mode while an emergency workflow is active")
+            self.detector.reset()
+            self.detector.profile = self._base_profile
+            self._mode = mode
+            self._current_location = self.settings.location
+            self._profile = None
+            self._learner = AutoBaselineLearner() if mode == "patient" else None
+            self._calibration_skipped = 0
+            self._phase = "calibrating" if mode == "patient" else "normal"
+            self._last_decision = None
+            self._case_result = None
+            self._call_script = None
+            self._case_error = None
+            self._audit_error = None
+            self._alert_info = None
+            self._hr_history = []
+            self._response_source = None
+            self._response_warning = None
+            return self.snapshot()
+
+    def reset(self) -> dict[str, Any]:
+        with self._condition:
+            if self._worker_running():
+                raise RuntimeError("cannot reset while an emergency workflow is active")
+            self.detector.reset()
+            self.detector.profile = self._base_profile
+            self._mode = "normal"
+            self._current_location = self.settings.location
+            self._phase = "normal"
+            self._learner = None
+            self._calibration_skipped = 0
+            self._profile = None
+            self._pending = None
+            self._deadline = None
+            self._prompt = ""
+            self._hospitals = []
+            self._last_decision = None
+            self._last_hr = None
+            self._last_movement = None
+            self._last_quality = "waiting"
+            self._last_window_time = None
+            self._case_result = None
+            self._call_script = None
+            self._case_error = None
+            self._audit_error = None
+            self._alert_info = None
+            self._hr_history = []
+            self._response_source = None
+            self._response_warning = None
+            return self.snapshot()
+
+    def clear_case(self) -> dict[str, Any]:
+        """Close a finished case and keep monitoring with the same mode and calibrated profile.
+
+        A dismissed alert starts the detector's cool-down (so someone who just exercised is not
+        asked again at once); any other ending simply re-arms the detector.
+        """
+        with self._condition:
+            if self._worker_running():
+                raise RuntimeError("cannot close the case while an emergency workflow is active")
+            result = self._case_result
+            if result is not None and result.outcome == Outcome.DISMISSED:
+                self.detector.dismiss()
+            else:
+                profile = self.detector.profile
+                self.detector.reset()
+                self.detector.profile = profile
+            self._phase = (
+                "calibrating" if self._mode == "patient" and self._profile is None else "normal"
+            )
+            self._pending = None
+            self._deadline = None
+            self._prompt = ""
+            self._hospitals = []
+            self._last_decision = None
+            self._case_result = None
+            self._call_script = None
+            self._case_error = None
+            self._audit_error = None
+            self._alert_info = None
+            self._hr_history = []
+            self._response_source = None
+            self._response_warning = None
+            return self.snapshot()
+
+    def process_window(
+        self, window: SensorWindow, location: Location | None = None
+    ) -> dict[str, Any]:
+        if window.source != "synthetic":
+            raise ValueError("the browser simulator accepts synthetic windows only")
+        if location is not None and location.source not in (
+            "browser_gps",
+            "simulated",
+            "watch",
+            "manual",
+        ):
+            raise ValueError("location source is not supported")
+        values = features_from_window(window)
+        movement, concentration = inputs_from_features(values)
+        quality = assess(movement, concentration, self.detector.config.limits)
+        hr_bpm = self.estimator.estimate_features(values)
+        timestamp = datetime.fromisoformat(window.timestamp)
+
+        start_agent = False
+        with self._condition:
+            if self._case_result is not None or self._case_error is not None:
+                return self.snapshot()
+            if location is not None:
+                self._current_location = location
+            self._last_hr = hr_bpm
+            self._last_movement = movement
+            self._last_quality = quality.reason
+            self._last_window_time = window.timestamp
+            self._hr_history.append(hr_bpm)
+            self._hr_history = self._hr_history[-20:]
+            if self._worker_running():
+                self._condition.notify_all()
+                return self.snapshot()
+
+            if self._mode == "patient" and self._profile is None:
+                if quality.reliable and quality.at_rest:
+                    if self._learner is None:
+                        raise RuntimeError("patient calibration is unavailable")
+                    learner = self._learner
+                    if not learner.floor_min_bpm <= hr_bpm <= learner.ceiling_max_bpm:
+                        # outside what calibration accepts: skip it instead of failing the window
+                        self._calibration_skipped += 1
+                        self._condition.notify_all()
+                        return self.snapshot()
+                    calibrated = learner.feed(hr_bpm)
+                    if calibrated["converged"]:
+                        self._profile = calibrated["profile"]
+                        self.detector.profile = self._profile
+                        self._phase = "normal"
+                        self._last_decision = None
+                self._condition.notify_all()
+                return self.snapshot()
+
+            from ai_agent.detector import Reading
+
+            decision = self.detector.update(
+                Reading(timestamp, hr_bpm, movement, concentration)
+            )
+            self._last_decision = decision
+            self._phase = decision.status
+            start_agent = decision.status == "alert"
+            if start_agent:
+                self._phase = "processing"
+            self._condition.notify_all()
+
+        if start_agent:
+            with self._condition:
+                alert = AlertInfo(
+                    time=timestamp,
+                    hr_bpm=hr_bpm,
+                    seconds_abnormal=decision.seconds_abnormal,
+                    safe_range=self.detector.active_range(),
+                    baseline_kind="calibrated" if self._profile is not None else "normal",
+                    trend_bpm=tuple(self._hr_history),
+                )
+                self._alert_info = alert
+            thread = threading.Thread(
+                target=self._run_agent,
+                args=(alert,),
+                name="simulator-emergency-agent",
+                daemon=True,
+            )
+            with self._condition:
+                self._agent_thread = thread
+            thread.start()
+        return self.snapshot()
+
+    def respond_wearer(
+        self, kind: str, reason: str = "", text: str = ""
+    ) -> dict[str, Any]:
+        interpretation = None
+        if kind == "text":
+            if not isinstance(text, str):
+                raise ValueError("custom response must be text")
+            cleaned = " ".join(text.split())
+            if not cleaned or len(cleaned) > 500:
+                raise ValueError("custom response must contain 1 to 500 characters")
+            with self._condition:
+                if self._pending != "wearer" or self._alert_info is None:
+                    raise ValueError("there is no active wearer countdown")
+                alert = self._alert_info
+            interpretation = self.assistant.interpret_response(cleaned, alert)
+
+        with self._condition:
+            if self._pending != "wearer":
+                raise ValueError("there is no active wearer countdown")
+            if kind == "text":
+                if interpretation is None:
+                    raise RuntimeError("custom response interpretation is unavailable")
+                self._response_source = interpretation.source
+                self._response_warning = interpretation.warning
+                if interpretation.intent == "dismiss":
+                    self._wearer_response = UserResponse("dismiss", interpretation.reason)
+                else:
+                    self._wearer_response = UserResponse("need_help")
+            elif kind == "dismiss":
+                if reason not in DISMISS_REASONS:
+                    raise ValueError("choose a valid reason to dismiss")
+                self._wearer_response = UserResponse("dismiss", DISMISS_REASONS[reason])
+            elif kind == "need_help":
+                self._wearer_response = UserResponse("need_help")
+            else:
+                raise ValueError("kind must be 'dismiss' or 'need_help'")
+            self._pending = None
+            self._condition.notify_all()
+            return self.snapshot()
+
+    def extend_wearer(
+        self, seconds: float = 20.0, max_total: float = 90.0
+    ) -> dict[str, Any]:
+        """Keep the countdown alive while the wearer is typing (at most max_total seconds overall)."""
+        with self._condition:
+            if self._pending == "wearer" and self._deadline is not None:
+                now = time.monotonic()
+                self._deadline = min(
+                    max(self._deadline, now + seconds),
+                    self._wearer_started + max_total,
+                )
+                self._condition.notify_all()
+            return self.snapshot()
+
+    def assess(self, user_type: Any, bpm: Any, baseline: Any = None) -> dict[str, Any]:
+        """What does this heart rate mean for this kind of user? Used by the jury panel."""
+        if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not 20 <= bpm <= 250:
+            raise ValueError("BPM must be a number between 20 and 250")
+        if user_type == "normal":
+            low, high = EmergencyDetector(profile=self._base_profile).active_range()
+        elif user_type == "patient":
+            # Calibration only accepts readings within the learner's floor/ceiling, and the
+            # simulated readings wander a few BPM around the baseline, so stay clear of the ceiling.
+            if (
+                isinstance(baseline, bool)
+                or not isinstance(baseline, (int, float))
+                or not JURY_BASELINE_MIN <= baseline <= JURY_BASELINE_MAX
+            ):
+                raise ValueError(
+                    f"the usual resting BPM must be between {JURY_BASELINE_MIN} and {JURY_BASELINE_MAX}"
+                )
+            rng = random.Random(7)
+            learner = AutoBaselineLearner()
+            hr = float(baseline)
+            profile = None
+            try:
+                for _ in range(600):
+                    hr = baseline + 0.8 * (hr - baseline) + rng.gauss(0, 1.5)
+                    result = learner.feed(hr)
+                    if result["converged"]:
+                        profile = result["profile"]
+                        break
+            except Exception as error:
+                raise ValueError(f"calibration failed ({type(error).__name__})") from None
+            if profile is None:
+                raise ValueError("could not learn a resting range from that baseline")
+            low, high = profile.rest_min_bpm, profile.rest_max_bpm
+        else:
+            raise ValueError("user_type must be 'normal' or 'patient'")
+        verdict = "high" if bpm > high else "low" if bpm < low else "normal"
+        return {"user_type": user_type, "bpm": bpm, "range": [low, high], "verdict": verdict}
+
+    def respond_approval(
+        self, approved: bool, hospital_index: int | None = None
+    ) -> dict[str, Any]:
+        with self._condition:
+            if self._pending != "approval":
+                raise ValueError("there is no active approval request")
+            if not isinstance(approved, bool):
+                raise ValueError("approved must be a boolean")
+            if approved:
+                if (
+                    not isinstance(hospital_index, int)
+                    or isinstance(hospital_index, bool)
+                    or hospital_index < 0
+                    or hospital_index >= len(self._hospitals)
+                ):
+                    raise ValueError("select a hospital from the offered list")
+                self._approval_response = ApprovalResult(
+                    True, self._hospitals[hospital_index]
+                )
+            else:
+                self._approval_response = ApprovalResult(False, note="refused in simulator")
+            self._pending = None
+            self._condition.notify_all()
+            return self.snapshot()
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._condition:
+            remaining = (
+                max(0.0, self._deadline - time.monotonic())
+                if self._deadline is not None
+                else None
+            )
+            learner = self._learner
+            result = self._case_result
+            return {
+                "mode": self._mode,
+                "phase": self._phase,
+                "detector_status": (
+                    self._last_decision.status if self._last_decision else "normal"
+                ),
+                "reason": self._last_decision.reason if self._last_decision else "waiting",
+                "message": self._last_decision.message if self._last_decision else "",
+                "hr_bpm": round(self._last_hr, 1) if self._last_hr is not None else None,
+                "movement_g": (
+                    round(self._last_movement, 3)
+                    if self._last_movement is not None
+                    else None
+                ),
+                "quality": self._last_quality,
+                "window_time": self._last_window_time,
+                "prompt": self._prompt,
+                "countdown_seconds": remaining,
+                "hospitals": [
+                    {
+                        "name": hospital.name,
+                        "distance_km": hospital.distance_km,
+                        "emergency": hospital.emergency,
+                    }
+                    for hospital in self._hospitals
+                ],
+                "calibration": (
+                    {
+                        "count": len(learner.samples),
+                        "minimum": learner.min_samples,
+                        "stable_streak": learner._stable_streak,
+                        "required_stable_steps": learner.stable_steps_required,
+                        "skipped": self._calibration_skipped,
+                        "converged": self._profile is not None,
+                    }
+                    if learner is not None
+                    else None
+                ),
+                "limits": {
+                    "rest_min_bpm": self.detector.active_range()[0],
+                    "rest_max_bpm": self.detector.active_range()[1],
+                    "persist_seconds": self.detector.active_persist_seconds(),
+                },
+                "profile": (
+                    {
+                        "label": self._profile.label,
+                        "rest_min_bpm": self._profile.rest_min_bpm,
+                        "rest_max_bpm": self._profile.rest_max_bpm,
+                    }
+                    if self._profile is not None
+                    else None
+                ),
+                "result": (
+                    {
+                        "outcome": result.outcome.value,
+                        "hospital": result.hospital.name if result.hospital else None,
+                        "call_script": self._call_script,
+                        "plan": [
+                            {
+                                "name": step.name,
+                                "status": step.status,
+                                "detail": step.detail,
+                            }
+                            for step in result.plan
+                        ],
+                    }
+                    if result is not None
+                    else None
+                ),
+                "error": self._case_error,
+                "audit_error": self._audit_error,
+                "notifications": (
+                    "ntfy opt-in"
+                    if isinstance(self.sms, NtfyNotifier)
+                    else "dry-run; nothing sent"
+                ),
+                "notification_url": (
+                    self.sms.url if isinstance(self.sms, NtfyNotifier) else None
+                ),
+                "call_mode": "dry-run; no phone call is made",
+                "location": {
+                    "lat": self._current_location.lat,
+                    "lon": self._current_location.lon,
+                    "source": self._current_location.source,
+                },
+                "fallback_location": {
+                    "lat": self.settings.location.lat,
+                    "lon": self.settings.location.lon,
+                    "source": self.settings.location.source,
+                },
+                "llm": self.assistant.status(),
+                "response_interpretation": {
+                    "source": self._response_source,
+                    "warning": self._response_warning,
+                },
+            }
+
+    def _run_agent(self, alert: AlertInfo) -> None:
+        try:
+            # start the hospital search now, while the wearer countdown is running
+            if hasattr(self.finder, "prefetch"):
+                self.finder.prefetch(self._get_location())
+            agent = EmergencyAgent(
+                self.finder,
+                self.sms,
+                self.caller,
+                self.interaction,
+                self.settings,
+                test_mode=True,
+                assistant=self.assistant,
+                location_provider=self._get_location,
+            )
+            calls_before = len(self.caller.calls) if isinstance(self.caller, DryRunCaller) else 0
+            result = agent.handle(alert)
+            call_script = (
+                self.caller.calls[-1][1]
+                if isinstance(self.caller, DryRunCaller)
+                and len(self.caller.calls) > calls_before
+                else None
+            )
+            if result.outcome == Outcome.HOSPITAL_CALLED and isinstance(
+                self.caller, DryRunCaller
+            ):
+                for step in result.plan:
+                    if step.name == "call_hospital" and step.status == "done":
+                        step.detail = "DRY RUN: approval recorded; no phone call was made"
+            audit_error = None
+            try:
+                write_case(result, alert, self.log_path)
+            except OSError as error:
+                audit_error = f"audit log could not be written ({type(error).__name__})"
+            with self._condition:
+                self._case_result = result
+                self._call_script = call_script
+                self._audit_error = audit_error
+                self._phase = "complete"
+                self._pending = None
+                self._deadline = None
+                self._prompt = ""
+                self._hospitals = []
+                self._condition.notify_all()
+        except Exception as error:
+            with self._condition:
+                self._case_error = f"emergency workflow failed ({type(error).__name__})"
+                self._phase = "error"
+                self._pending = None
+                self._deadline = None
+                self._prompt = ""
+                self._hospitals = []
+                self._condition.notify_all()
+
+    def _worker_running(self) -> bool:
+        return self._agent_thread is not None and self._agent_thread.is_alive()
+
+    def _get_location(self) -> Location:
+        with self._condition:
+            return self._current_location
+
+
+def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
+    class SimulatorHandler(SimpleHTTPRequestHandler):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, directory=str(SIMULATOR_DIR), **kwargs)
+
+        def _trusted_request(self, needs_json: bool) -> bool:
+            """Refuse requests that other web pages could send to this local server.
+
+            - Host must be this machine (blocks DNS-rebinding pages).
+            - A browser Origin, when sent, must be this same server (blocks other sites).
+            - POST bodies must be declared JSON: a cross-site page cannot send that without a
+              CORS preflight, which this server never approves.
+            """
+            port = self.server.server_address[1]
+            allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host not in allowed_hosts:
+                self._send_json(403, {"error": "requests must be addressed to the local server"})
+                return False
+            origin = (self.headers.get("Origin") or "").strip().lower()
+            if origin and origin not in {f"http://{name}" for name in allowed_hosts}:
+                self._send_json(403, {"error": "cross-site requests are not allowed"})
+                return False
+            if needs_json:
+                content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if content_type != "application/json":
+                    self._send_json(415, {"error": "Content-Type must be application/json"})
+                    return False
+            return True
+
+        def do_GET(self) -> None:
+            if not self._trusted_request(needs_json=False):
+                return
+            if urlsplit(self.path).path == "/api/state":
+                self._send_json(200, runtime.snapshot())
+                return
+            super().do_GET()
+
+        def do_POST(self) -> None:
+            if not self._trusted_request(needs_json=True):
+                return
+            path = urlsplit(self.path).path
+            try:
+                body = self._read_json()
+                if path == "/api/window":
+                    location = self._parse_location(body.pop("location", None))
+                    payload = json.dumps(body, allow_nan=False)
+                    window = SensorWindow.from_json(payload)
+                    response = runtime.process_window(window, location)
+                elif path == "/api/mode":
+                    response = runtime.select_mode(body.get("mode"))
+                elif path == "/api/wearer-response":
+                    response = runtime.respond_wearer(
+                        body.get("kind"),
+                        body.get("reason", ""),
+                        body.get("text", ""),
+                    )
+                elif path == "/api/wearer-activity":
+                    response = runtime.extend_wearer()
+                elif path == "/api/assess":
+                    response = runtime.assess(
+                        body.get("user_type"), body.get("bpm"), body.get("baseline")
+                    )
+                elif path == "/api/hospital-approval":
+                    response = runtime.respond_approval(
+                        body.get("approved"), body.get("hospital_index")
+                    )
+                elif path == "/api/reset":
+                    response = runtime.reset()
+                elif path == "/api/clear-case":
+                    response = runtime.clear_case()
+                else:
+                    self._send_json(404, {"error": "unknown API endpoint"})
+                    return
+                self._send_json(200, response)
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                self._send_json(400, {"error": str(error)})
+            except RuntimeError as error:
+                self._send_json(409, {"error": str(error)})
+
+        def _read_json(self) -> dict[str, Any]:
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+            except ValueError as error:
+                raise ValueError("invalid Content-Length") from error
+            if size <= 0 or size > MAX_BODY_BYTES:
+                raise ValueError("request body must be between 1 byte and 1 MB")
+            try:
+                body = json.loads(self.rfile.read(size))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ValueError("request body must be valid JSON") from error
+            if not isinstance(body, dict):
+                raise ValueError("request body must be a JSON object")
+            return body
+
+        @staticmethod
+        def _parse_location(value: Any) -> Location | None:
+            if value is None:
+                return None
+            if not isinstance(value, dict) or set(value) != {"lat", "lon", "source"}:
+                raise ValueError("location must contain exactly lat, lon and source")
+            lat, lon, source = value["lat"], value["lon"], value["source"]
+            if (
+                isinstance(lat, bool)
+                or isinstance(lon, bool)
+                or not isinstance(lat, (int, float))
+                or not isinstance(lon, (int, float))
+                or not isinstance(source, str)
+            ):
+                raise ValueError("location fields have invalid types")
+            return Location(float(lat), float(lon), source)
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode(
+                "utf-8"
+            )
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            if urlsplit(self.path).path.startswith("/api/"):
+                return
+            super().log_message(format, *args)
+
+    return SimulatorHandler
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the local APEX smartwatch simulator bridge.")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    runtime = SimulatorRuntime.create_default()
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", args.port), build_handler(runtime)
+    )
+    server.daemon_threads = True
+    print(f"Simulator: http://127.0.0.1:{args.port}")
+    print("Synthetic sensor data only. Hospital calls are disabled (dry-run).")
+    if isinstance(runtime.sms, NtfyNotifier):
+        print(f"ntfy test notifications are enabled for: {runtime.sms.url}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping simulator.")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
