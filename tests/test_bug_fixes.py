@@ -331,6 +331,27 @@ class CrossSiteTests(unittest.TestCase):
     def test_form_style_post_is_refused(self):
         self.assertEqual(self.post({"Content-Type": "text/plain"}), 415)
 
+    def test_published_on_another_port_still_works(self):
+        # docker -p 18765:8765: the browser sends Host and Origin with the host's port
+        status = self.post(
+            {
+                "Content-Type": "application/json",
+                "Host": "localhost:18765",
+                "Origin": "http://localhost:18765",
+            }
+        )
+        self.assertEqual(status, 200)
+
+    def test_origin_must_match_the_page_exactly(self):
+        status = self.post(
+            {
+                "Content-Type": "application/json",
+                "Host": "localhost:18765",
+                "Origin": "http://localhost:9999",
+            }
+        )
+        self.assertEqual(status, 403)
+
     def test_foreign_host_header_is_refused(self):
         status = self.post({"Content-Type": "application/json", "Host": "attacker.example:80"})
         self.assertEqual(status, 403)

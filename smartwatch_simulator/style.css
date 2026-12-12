@@ -682,3 +682,36 @@ body {
   background: rgba(16, 185, 129, 0.16);
   color: #6ee7b7;
 }
+
+/* the emergency contact's phone (approval happens here, never on the wearer's watch) */
+.contact-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(17, 23, 35, 0.92);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  padding: 12px 16px;
+  border-radius: 16px;
+  width: min(420px, 92vw);
+}
+.contact-panel[hidden] {
+  display: none;
+}
+.contact-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+.contact-prompt {
+  white-space: pre-line;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-main);
+}
+.contact-note {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.contact-note a {
+  color: #38bdf8;
+  word-break: break-all;
+}

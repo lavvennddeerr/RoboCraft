@@ -1,0 +1,16 @@
+# One command for anyone (for example the jury):  docker compose up --build
+# Then open http://localhost:8765 in a browser.
+services:
+  simulator:
+    build: .
+    image: live-guard-ai
+    ports:
+      # Only this computer can open the page, not other devices on the network.
+      - "127.0.0.1:8765:8765"
+    env_file:
+      # Optional. Without a .env file the defaults are used and nothing is sent anywhere.
+      - path: .env
+        required: false
+    volumes:
+      # Case audit logs stay on the host after the container stops.
+      - ./logs:/app/logs

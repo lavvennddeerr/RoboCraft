@@ -12,6 +12,7 @@ import os
 import random
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,13 +24,30 @@ from ai_agent.calibration import AutoBaselineLearner
 from ai_agent.detector import Decision, EmergencyDetector
 from ai_agent.interaction import ApprovalResult, Interaction, UserResponse
 from ai_agent.llm import TriageAssistant
-from ai_agent.live_tools import FallbackFinder, NominatimFinder, NtfyNotifier
-from ai_agent.models import AlertInfo, Contact, Hospital, Location, haversine_km
+from ai_agent.live_tools import (
+    ContactAlertSender,
+    FallbackFinder,
+    NominatimFinder,
+    NtfyNotifier,
+    TwilioTestCaller,
+    TwilioVoiceAlert,
+)
+from ai_agent.models import (
+    PHONE_PATTERN,
+    AlertInfo,
+    Contact,
+    Hospital,
+    Location,
+    ToolError,
+    haversine_km,
+)
+from ai_agent.ntfy_approval import POLL_SECONDS, NtfyApprovalRequest
 from ai_agent.settings import Settings, load_settings
 from ai_agent.tools import (
     DryRunCaller,
     DryRunSmsSender,
     OpenStreetMapFinder,
+    TwilioSmsSender,
 )
 from data_processing.features import features_from_window
 from data_processing.hr_estimator import HeartRateEstimator
@@ -39,6 +57,83 @@ from shared.sensor_window import SensorWindow
 SIMULATOR_DIR = Path(__file__).resolve().parents[1] / "smartwatch_simulator"
 MAX_BODY_BYTES = 1_000_000
 JURY_BASELINE_MIN, JURY_BASELINE_MAX = 40, 150
+LOCAL_HOSTNAMES = {"127.0.0.1", "localhost", "::1"}
+PHONE_APPROVAL_SECONDS = 120.0  # default time for a contact to answer on their phone
+TWILIO_KEYS = ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER")
+
+
+def build_contact_channels(
+    settings: Settings,
+    env: Any,
+    sms_factory: Any = TwilioSmsSender,
+    ntfy_factory: Any = NtfyNotifier,
+    voice_factory: Any = TwilioVoiceAlert,
+) -> tuple[Settings, Any, NtfyApprovalRequest | None, list[str]]:
+    """How the emergency contacts are told, and where they approve the hospital call.
+
+    - Contacts: CONTACTS, or else TEST_PHONE_NUMBER as the one emergency contact.
+    - SMS through the Twilio account in .env (a trial account works for verified numbers).
+      With TWILIO_VOICE_ALERTS=true (paid account), also a voice call at the same time.
+    - ntfy.sh (free, no account) as the backup channel and for the approval buttons. It is on
+      when SMS is configured, when NTFY_TOPIC is set, or with SIMULATOR_ENABLE_NTFY=true.
+    - Nothing configured: dry run, and the approval is given in the browser page.
+    Returns (settings, sender, phone approval or None, notes for the operator).
+    """
+    notes: list[str] = []
+    contacts = settings.contacts
+    if not contacts:
+        number = (env.get("TEST_PHONE_NUMBER") or "").strip()
+        if number:
+            try:
+                contacts = (Contact("Emergency contact", number),)
+            except ValueError:
+                notes.append("TEST_PHONE_NUMBER must look like +962790000000; SMS disabled")
+
+    sms = voice = None
+    if contacts and all((env.get(key) or "").strip() for key in TWILIO_KEYS):
+        try:
+            sms = sms_factory(env)
+        except (ToolError, ImportError) as error:
+            notes.append(f"SMS unavailable ({type(error).__name__})")
+        if (env.get("TWILIO_VOICE_ALERTS") or "").strip().lower() == "true":
+            try:
+                voice = voice_factory(env)
+            except (ToolError, ImportError) as error:
+                notes.append(f"voice call unavailable ({type(error).__name__})")
+
+    ntfy_wanted = (
+        (env.get("SIMULATOR_ENABLE_NTFY") or "").strip().lower() == "true"
+        or bool((env.get("NTFY_TOPIC") or "").strip())
+        or sms is not None
+        or voice is not None
+    )
+    ntfy = ntfy_factory((env.get("NTFY_TOPIC") or "").strip() or None) if ntfy_wanted else None
+    if sms is None and voice is None and ntfy is None:
+        return settings, DryRunSmsSender(), None, notes
+
+    approval = NtfyApprovalRequest(ntfy.topic) if ntfy is not None else None
+    footer = f"\n\nApprove or refuse the hospital call: {ntfy.url}" if ntfy is not None else ""
+    if not contacts:
+        contacts = (Contact("Topic subscribers", "+962790000000"),)  # ntfy only; never texted
+    approval_seconds = settings.approval_seconds
+    if approval is not None and not (env.get("APPROVAL_SECONDS") or "").strip():
+        approval_seconds = max(approval_seconds, PHONE_APPROVAL_SECONDS)
+    settings = replace(settings, contacts=contacts, approval_seconds=approval_seconds)
+    return settings, ContactAlertSender(sms, ntfy, footer, voice=voice), approval, notes
+
+
+def build_hospital_caller(env: Any, factory: Any = TwilioTestCaller) -> tuple[Any, list[str]]:
+    """The approved "hospital call": a REAL call to the team's test phone (HOSPITAL_TEST_NUMBER),
+    which plays the hospital, or a dry run. A real hospital is never dialled by this prototype."""
+    number = (env.get("HOSPITAL_TEST_NUMBER") or "").strip()
+    if not number:
+        return DryRunCaller(), []
+    if not PHONE_PATTERN.match(number):
+        return DryRunCaller(), ["HOSPITAL_TEST_NUMBER must look like +962790000000; call is a dry run"]
+    try:
+        return factory(env), []
+    except (ToolError, ImportError) as error:
+        return DryRunCaller(), [f"hospital test call unavailable ({type(error).__name__}); dry run"]
 DISMISS_REASONS = {
     "fine": "I am fine",
     "exercise": "I was exercising",
@@ -118,6 +213,16 @@ class SimulatorInteraction(Interaction):
             runtime._deadline = time.monotonic() + seconds
             runtime._pending = "approval"
             runtime._approval_response = None
+            runtime._approval_round += 1
+            runtime._approval_warning = None
+            runtime._approval_channel = "phone" if runtime.phone_approval is not None else "browser"
+            if runtime.phone_approval is not None:
+                threading.Thread(
+                    target=runtime._watch_phone_approval,
+                    args=(runtime._approval_round, text, list(hospitals)),
+                    name="phone-approval",
+                    daemon=True,
+                ).start()
             runtime._condition.notify_all()
             while runtime._pending == "approval":
                 remaining = runtime._deadline - time.monotonic()
@@ -147,8 +252,13 @@ class SimulatorRuntime:
         detector: EmergencyDetector | None = None,
         log_path: Path = LOG_PATH,
         assistant: TriageAssistant | None = None,
+        phone_approval: NtfyApprovalRequest | None = None,
+        channel_notes: list[str] | None = None,
     ) -> None:
         self.settings = settings
+        # When set, the emergency contact approves the hospital call on their phone, not the wearer.
+        self.phone_approval = phone_approval
+        self.channel_notes = list(channel_notes or [])
         self.estimator = estimator
         self.finder = finder
         self.sms = sms
@@ -174,6 +284,9 @@ class SimulatorRuntime:
         self._hospitals: list[Hospital] = []
         self._wearer_response: UserResponse | None = None
         self._approval_response: ApprovalResult | None = None
+        self._approval_round = 0
+        self._approval_channel = "phone" if phone_approval is not None else "browser"
+        self._approval_warning: str | None = None
         self._learner: AutoBaselineLearner | None = None
         self._calibration_skipped = 0
         self._profile = None
@@ -197,19 +310,9 @@ class SimulatorRuntime:
     @classmethod
     def create_default(cls) -> SimulatorRuntime:
         settings = load_settings()
-        if os.environ.get("SIMULATOR_ENABLE_NTFY", "").strip().lower() == "true":
-            notifier = NtfyNotifier(os.environ.get("NTFY_TOPIC") or None)
-            settings = Settings(
-                wearer_name="the wearer",
-                contacts=(Contact("Topic subscribers", "+962790000000"),),
-                location=settings.location,
-                countdown_seconds=settings.countdown_seconds,
-                approval_seconds=settings.approval_seconds,
-                patient_profile=settings.patient_profile,
-            )
-            sms = notifier
-        else:
-            sms = DryRunSmsSender()
+        settings, sms, phone_approval, notes = build_contact_channels(settings, os.environ)
+        caller, caller_notes = build_hospital_caller(os.environ)
+        notes += caller_notes
 
         finder = PrefetchFinder(
             FallbackFinder(
@@ -224,8 +327,10 @@ class SimulatorRuntime:
             HeartRateEstimator(),
             finder,
             sms,
-            DryRunCaller(),
+            caller,
             assistant=TriageAssistant.from_env(),
+            phone_approval=phone_approval,
+            channel_notes=notes,
         )
 
     def select_mode(self, mode: str) -> dict[str, Any]:
@@ -503,6 +608,8 @@ class SimulatorRuntime:
         with self._condition:
             if self._pending != "approval":
                 raise ValueError("there is no active approval request")
+            if self._approval_channel != "browser":
+                raise RuntimeError("the emergency contact approves this call on their phone")
             if not isinstance(approved, bool):
                 raise ValueError("approved must be a boolean")
             if approved:
@@ -603,14 +710,28 @@ class SimulatorRuntime:
                 "error": self._case_error,
                 "audit_error": self._audit_error,
                 "notifications": (
-                    "ntfy opt-in"
+                    f"contacts: {self.sms.channels}"
+                    if isinstance(self.sms, ContactAlertSender)
+                    else "ntfy opt-in"
                     if isinstance(self.sms, NtfyNotifier)
                     else "dry-run; nothing sent"
                 ),
                 "notification_url": (
-                    self.sms.url if isinstance(self.sms, NtfyNotifier) else None
+                    self.sms.url if isinstance(self.sms, NtfyNotifier)
+                    else self.sms.ntfy.url
+                    if isinstance(self.sms, ContactAlertSender) and self.sms.ntfy is not None
+                    else None
                 ),
-                "call_mode": "dry-run; no phone call is made",
+                "approval_channel": self._approval_channel,
+                "approval_url": self.phone_approval.url if self.phone_approval is not None else None,
+                "approval_warning": self._approval_warning,
+                "channel_notes": self.channel_notes,
+                "call_mode": (
+                    "real call to the team's test phone (stands in for the hospital)"
+                    if isinstance(self.caller, TwilioTestCaller)
+                    else "dry-run; no phone call is made"
+                ),
+                "call_is_real": isinstance(self.caller, TwilioTestCaller),
                 "location": {
                     "lat": self._current_location.lat,
                     "lon": self._current_location.lon,
@@ -643,20 +764,23 @@ class SimulatorRuntime:
                 assistant=self.assistant,
                 location_provider=self._get_location,
             )
-            calls_before = len(self.caller.calls) if isinstance(self.caller, DryRunCaller) else 0
+            calls = getattr(self.caller, "calls", None)
+            calls_before = len(calls) if calls is not None else 0
             result = agent.handle(alert)
             call_script = (
-                self.caller.calls[-1][1]
-                if isinstance(self.caller, DryRunCaller)
-                and len(self.caller.calls) > calls_before
-                else None
+                calls[-1][1] if calls is not None and len(calls) > calls_before else None
             )
-            if result.outcome == Outcome.HOSPITAL_CALLED and isinstance(
-                self.caller, DryRunCaller
-            ):
+            if result.outcome == Outcome.HOSPITAL_CALLED:
+                if isinstance(self.caller, TwilioTestCaller):
+                    detail = (
+                        "REAL call placed to the team's test phone, which stands in for "
+                        f"{result.hospital.name}; the hospital itself was not called"
+                    )
+                else:
+                    detail = "DRY RUN: approval recorded; no phone call was made"
                 for step in result.plan:
                     if step.name == "call_hospital" and step.status == "done":
-                        step.detail = "DRY RUN: approval recorded; no phone call was made"
+                        step.detail = detail
             audit_error = None
             try:
                 write_case(result, alert, self.log_path)
@@ -682,6 +806,50 @@ class SimulatorRuntime:
                 self._hospitals = []
                 self._condition.notify_all()
 
+    def _watch_phone_approval(self, round_number: int, text: str, hospitals: list[Hospital]) -> None:
+        """Send the approval request to the contact's phone and wait for a button press."""
+        request = self.phone_approval
+
+        def still_waiting() -> bool:
+            return self._pending == "approval" and self._approval_round == round_number
+
+        try:
+            request.publish(text, hospitals)
+        except Exception as error:  # ntfy unreachable: let a person approve in the browser instead
+            with self._condition:
+                if still_waiting():
+                    self._approval_channel = "browser"
+                    self._approval_warning = (
+                        f"phone approval could not be sent ({type(error).__name__}); "
+                        "approve in the browser"
+                    )
+                    self._condition.notify_all()
+            return
+        while True:
+            with self._condition:
+                if not still_waiting():
+                    return
+            answer = request.poll()  # network call: outside the lock
+            confirmation = None
+            with self._condition:
+                if not still_waiting():
+                    return
+                if answer == "no":
+                    self._approval_response = ApprovalResult(
+                        False, note="refused by the emergency contact on their phone"
+                    )
+                    confirmation = "Refused. No call will be made."
+                elif isinstance(answer, int) and 0 <= answer < len(hospitals):
+                    self._approval_response = ApprovalResult(True, hospitals[answer])
+                    confirmation = f"Approved: {hospitals[answer].name} (dry run: no real call)."
+                if confirmation is None:
+                    self._condition.wait(POLL_SECONDS)
+                    continue
+                self._pending = None
+                self._condition.notify_all()
+            request.confirm(confirmation)
+            return
+
     def _worker_running(self) -> bool:
         return self._agent_thread is not None and self._agent_thread.is_alive()
 
@@ -698,19 +866,22 @@ def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
         def _trusted_request(self, needs_json: bool) -> bool:
             """Refuse requests that other web pages could send to this local server.
 
-            - Host must be this machine (blocks DNS-rebinding pages).
-            - A browser Origin, when sent, must be this same server (blocks other sites).
+            - Host must name this machine (blocks DNS-rebinding pages). Any port is accepted,
+              because Docker may publish the server on a different port than it listens on.
+            - A browser Origin, when sent, must be this same page (blocks other sites).
             - POST bodies must be declared JSON: a cross-site page cannot send that without a
               CORS preflight, which this server never approves.
             """
-            port = self.server.server_address[1]
-            allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
             host = (self.headers.get("Host") or "").strip().lower()
-            if host not in allowed_hosts:
+            try:
+                hostname = urlsplit(f"//{host}").hostname if host else None
+            except ValueError:
+                hostname = None
+            if hostname not in LOCAL_HOSTNAMES:
                 self._send_json(403, {"error": "requests must be addressed to the local server"})
                 return False
             origin = (self.headers.get("Origin") or "").strip().lower()
-            if origin and origin not in {f"http://{name}" for name in allowed_hosts}:
+            if origin and origin != f"http://{host}":
                 self._send_json(403, {"error": "cross-site requests are not allowed"})
                 return False
             if needs_json:
@@ -824,18 +995,35 @@ def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the local APEX smartwatch simulator bridge.")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="address to listen on (default 127.0.0.1). Docker uses 0.0.0.0 inside the "
+        "container; publish it only on the host's 127.0.0.1.",
+    )
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     runtime = SimulatorRuntime.create_default()
     server = ThreadingHTTPServer(
-        ("127.0.0.1", args.port), build_handler(runtime)
+        (args.host, args.port), build_handler(runtime)
     )
     server.daemon_threads = True
-    print(f"Simulator: http://127.0.0.1:{args.port}")
-    print("Synthetic sensor data only. Hospital calls are disabled (dry-run).")
-    if isinstance(runtime.sms, NtfyNotifier):
+    print(f"Simulator: http://127.0.0.1:{args.port}", flush=True)
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"Listening on {args.host}; the page must still be opened as localhost or 127.0.0.1.")
+    print("Synthetic sensor data only. A real hospital is never called.")
+    print(f"Approved hospital call: {runtime.snapshot()['call_mode']}")
+    if isinstance(runtime.sms, ContactAlertSender):
+        print(f"Emergency contacts are told by: {runtime.sms.channels}")
+    elif isinstance(runtime.sms, NtfyNotifier):
         print(f"ntfy test notifications are enabled for: {runtime.sms.url}")
+    else:
+        print("Emergency contacts: dry run (nothing is sent). Approval is given in the browser.")
+    if runtime.phone_approval is not None:
+        print(f"The contact approves the hospital call on their phone: {runtime.phone_approval.url}")
+    for note in runtime.channel_notes:
+        print(f"Note: {note}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

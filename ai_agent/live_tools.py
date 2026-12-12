@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import secrets
 import time
 import urllib.parse
@@ -168,7 +169,7 @@ class TwilioTestCaller:
 
     def call(self, hospital: Hospital, script: str, token: ApprovalToken) -> str:
         require_token(token, hospital)
-        twiml = f'<Response><Say loop="2">{escape(script)}</Say></Response>'
+        twiml = f'<Response><Say loop="2">{escape(speakable(script))}</Say></Response>'
         try:
             placed = self._client.calls.create(to=self._to, from_=self._from, twiml=twiml)
         except Exception as error:  # the error text can contain the number, so keep only its kind
@@ -179,3 +180,127 @@ class TwilioTestCaller:
             ) from None
         self.calls.append((hospital, script))
         return str(placed.sid)
+
+
+_GSM_REPLACEMENTS = {"→": "->", "–": "-", "—": "-", "’": "'", "‘": "'", "“": '"', "”": '"', "•": "-"}
+
+
+def sms_safe(text: str) -> str:
+    """Plain characters only: one arrow or dash turns a whole SMS into Unicode, which splits it
+    into more (paid) parts."""
+    for fancy, plain in _GSM_REPLACEMENTS.items():
+        text = text.replace(fancy, plain)
+    return text
+
+
+def speakable(text: str) -> str:
+    """Text for a voice call: links removed and symbols spoken as words."""
+    text = re.sub(r"https?://\S+", "", text)
+    text = text.replace("→", ",").replace("–", " to ").replace("—", ",")
+    return " ".join(text.split())
+
+
+def spoken_alert(text: str) -> str:
+    """The alert as it should be read aloud on a phone call: no links, no coordinates."""
+    kept = []
+    for line in text.splitlines():
+        lowered = line.strip().lower()
+        if not lowered or lowered.startswith(("location:", "approve or refuse")):
+            continue
+        kept.append(speakable(line))
+    return (
+        "This is an automatic alert from the Live Guard smartwatch prototype. "
+        + " ".join(kept)
+        + " Check your text messages for the location, and approve or refuse the hospital call."
+    )
+
+
+class TwilioVoiceAlert:
+    """REAL Twilio voice call to the emergency contact that reads the alert aloud.
+
+    It rings any phone, even without apps or internet. It only informs: the hospital choice is
+    made through the link in the SMS. A Twilio trial account can only call verified numbers.
+    """
+
+    REQUIRED = ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER")
+
+    def __init__(self, env: Mapping[str, str] = os.environ, client=None) -> None:
+        missing = [key for key in self.REQUIRED if not env.get(key)]
+        if missing:
+            raise ToolError("missing in .env: " + ", ".join(missing))
+        if client is None:
+            from twilio.rest import Client  # imported here so the other tools work without Twilio
+
+            client = Client(env["TWILIO_ACCOUNT_SID"], env["TWILIO_AUTH_TOKEN"])
+        self._client = client
+        self._from = env["TWILIO_FROM_NUMBER"]
+
+    def send(self, contact: Contact, text: str) -> str:
+        twiml = f'<Response><Say loop="2">{escape(spoken_alert(text))}</Say></Response>'
+        try:
+            placed = self._client.calls.create(to=contact.phone, from_=self._from, twiml=twiml)
+        except Exception as error:  # the error text can contain the number, so keep only its kind
+            code = getattr(error, "code", None)
+            raise ToolError(
+                f"call to {mask_phone(contact.phone)} failed ({type(error).__name__}"
+                f"{', code ' + str(code) if code else ''})"
+            ) from None
+        return str(placed.sid)
+
+
+class ContactAlertSender:
+    """Tells an emergency contact on every phone channel at once, with ntfy as the last resort.
+
+    - SMS and a voice call are both tried: either one reaching the phone is enough, and neither
+      needs an app. The SMS is private, so it carries the full message (location included).
+    - Only if no phone channel worked, the alert goes to ntfy. The topic is public, so that copy
+      has the location removed.
+    `footer` is added to written messages, for example the link where the contact approves the
+    hospital call.
+    """
+
+    def __init__(
+        self,
+        sms=None,
+        ntfy: "NtfyNotifier | None" = None,
+        footer: str = "",
+        voice=None,
+    ) -> None:
+        if sms is None and ntfy is None and voice is None:
+            raise ValueError("at least one channel is needed")
+        self.sms, self.ntfy, self.footer, self.voice = sms, ntfy, footer, voice
+        self.sent: list[tuple[str, str]] = []  # (channel, id): what actually went out
+
+    @property
+    def channels(self) -> str:
+        names = [
+            name for name, channel in (("SMS", self.sms), ("call", self.voice), ("ntfy", self.ntfy))
+            if channel is not None
+        ]
+        return " + ".join(names)
+
+    def send(self, contact: Contact, text: str) -> str:
+        problems, reached = [], []
+        for name, channel, message in (
+            ("sms", self.sms, sms_safe(text + self.footer)),
+            ("call", self.voice, text),
+        ):
+            if channel is None:
+                continue
+            try:
+                reached.append(f"{name}:{channel.send(contact, message)}")
+                self.sent.append((name, reached[-1].split(":", 1)[1]))
+            except ToolError as error:
+                problems.append(str(error))
+        if reached:
+            return ", ".join(reached)
+        if self.ntfy is not None:
+            from ai_agent.ntfy_approval import without_location
+
+            try:
+                message_id = self.ntfy.send(contact, without_location(text) + self.footer)
+                self.sent.append(("ntfy", message_id))
+                return f"ntfy:{message_id}"
+            except ToolError as error:
+                problems.append(str(error))
+        raise ToolError("; ".join(problems))
