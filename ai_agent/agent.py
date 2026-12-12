@@ -16,6 +16,12 @@ What happens when something goes wrong is decided here and covered by tests:
   SMS fails -> record it and continue             no hospital found -> stop, tell the person
   nobody approves in time -> stop, no call        approval refused -> stop, no call
   call fails -> record it
+
+Who picks the next step (planner.py): with the local LLM on, the LLM proposes a plan for the goal
+and picks each next action, but only from the actions code allows at that moment. Code still
+enforces every rule above (wearer first, contacts before approval, no call without a person's
+approval and its token, no early stop) and decides the outcome. With the LLM off, slow or wrong,
+the fixed order above runs, exactly as before. Every decision is logged with who made it.
 """
 
 from __future__ import annotations
@@ -32,6 +38,16 @@ from ai_agent.approval import issue_token
 from ai_agent.interaction import Interaction
 from ai_agent.llm import TriageAssistant
 from ai_agent.models import AlertInfo, Hospital, Location, ToolError
+from ai_agent.planner import (
+    ACTIONS,
+    FIXED_ORDER,
+    MAX_DECISIONS,
+    CaseState,
+    Choice,
+    FixedPlanner,
+    allowed_now,
+    fixed_next,
+)
 from ai_agent.settings import Settings
 from ai_agent.tools import (
     HospitalCaller,
@@ -78,6 +94,20 @@ class CaseResult:
     events: list[Event]
     sms_sent: int = 0
     hospital: Hospital | None = None
+    planner: str = "fixed"  # "llm" or "fixed"
+    proposed_plan: list[str] = field(default_factory=list)  # the plan shown for the goal
+    decisions: list[Choice] = field(default_factory=list)  # every action, who chose it and why
+
+
+@dataclass
+class _Case:
+    """What the actions of one case share while it runs."""
+
+    settings: Settings
+    state: CaseState
+    wearer_status: str = "no response during check-in"
+    hospitals: list[Hospital] = field(default_factory=list)
+    chosen: Hospital | None = None
 
 
 def make_plan(has_contacts: bool) -> list[Step]:
@@ -113,7 +143,10 @@ class EmergencyAgent:
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         assistant: TriageAssistant | None = None,
         location_provider: Callable[[], Location] | None = None,
+        planner=None,
     ) -> None:
+        # Picks the next action (see planner.py). Default: the fixed plan, no LLM.
+        self.planner = planner if planner is not None else FixedPlanner()
         self.finder, self.sms, self.caller = finder, sms, caller
         self.interaction, self.settings = interaction, settings
         self.test_mode = test_mode  # messages say they are tests. Keep True until a real deployment.
@@ -122,75 +155,108 @@ class EmergencyAgent:
         self.location_provider = location_provider
 
     def handle(self, alert: AlertInfo) -> CaseResult:
-        settings = self.settings
-        plan = make_plan(bool(settings.contacts))
+        """Work towards the goal one action at a time. The planner picks each action, but only
+        from what planner.allowed_now() permits; every action below is ordinary code."""
+        plan = make_plan(bool(self.settings.contacts))
         steps = {step.name: step for step in plan}
         events: list[Event] = []
         result = CaseResult(uuid.uuid4().hex[:8], Outcome.NOT_APPROVED, plan, events)
+        case = _Case(self.settings, CaseState(contacts_configured=bool(self.settings.contacts)))
+        planner = self.planner
+        result.planner = planner.name
+        proposed = None
+        try:
+            proposed = planner.propose(case.state)
+        except Exception:
+            proposed = None
+        result.proposed_plan = proposed or list(FIXED_ORDER)
 
         def note(step: Step, status: str, detail: str = "") -> None:
             step.status, step.detail = status, detail
             events.append(Event(self.clock(), step.name, status, detail))
 
-        def stop(outcome: Outcome, reason: str) -> CaseResult:
-            for step in plan:
-                if step.status == "pending":
-                    note(step, "skipped", reason)
-            result.outcome = outcome
-            return result
+        actions = {
+            "ask_wearer": lambda: self._ask_wearer(alert, case, steps, note),
+            "find_hospitals": lambda: self._find_hospitals(case, steps, note),
+            "retry_find_hospitals": lambda: self._find_hospitals(case, steps, note, retry=True),
+            "notify_contacts": lambda: self._notify_contacts(alert, case, steps, note, result),
+            "request_approval": lambda: self._request_approval(alert, case, steps, note, result),
+            "call_hospital": lambda: self._call_hospital(alert, case, steps, note),
+        }
+        # Every action can run at most once (retry once), so a case needs at most 7 decisions;
+        # the loop limit is only a last guard.
+        for _ in range(MAX_DECISIONS + len(ACTIONS)):
+            allowed = allowed_now(case.state)
+            try:
+                choice = planner.choose(case.state, len(result.decisions))
+            except Exception:
+                choice = Choice(fixed_next(case.state), "fixed", "planner failed")
+            if choice.action not in allowed:  # never trust the planner: code has the last word
+                choice = Choice(fixed_next(case.state), "fixed", f"{choice.action!r} not allowed now")
+            result.decisions.append(choice)
+            if choice.action == "stop":
+                break
+            actions[choice.action]()
+        return self._finish(result, case, note)
 
-        # 1. warn the wearer
+    def _ask_wearer(self, alert: AlertInfo, case: "_Case", steps, note) -> None:
         check_in = self._compose(
             lambda: self.assistant.contextualize_alert(alert).text,
             lambda: f"Possible emergency: {alert.describe()}. Cancel if you are fine.",
         )
         ok, response = self._safely(
             lambda: self.interaction.ask_wearer(
-                check_in, settings.countdown_seconds
+                check_in, case.settings.countdown_seconds
             )
         )
         if not ok:  # the countdown itself failed; that is NOT "the wearer is fine", so carry on
             note(steps["warn_wearer"], "failed", response)
-            wearer_status = "wearer check-in unavailable"
+            case.wearer_status, case.state.wearer = "wearer check-in unavailable", "unavailable"
         elif response is None:
-            note(steps["warn_wearer"], "done", f"no answer in {settings.countdown_seconds:.0f} s")
-            wearer_status = "no response during check-in"
+            note(steps["warn_wearer"], "done", f"no answer in {case.settings.countdown_seconds:.0f} s")
+            case.wearer_status, case.state.wearer = "no response during check-in", "no_answer"
         elif response.kind == "dismiss":
             note(steps["warn_wearer"], "done", f"wearer cancelled: {response.reason}")
-            return stop(Outcome.DISMISSED, "alert cancelled by the wearer")
+            case.state.wearer = "dismissed"
+            return
         else:
             note(steps["warn_wearer"], "done", "wearer asked for help")
-            wearer_status = "wearer requested help"
+            case.wearer_status, case.state.wearer = "wearer requested help", "help"
 
         # Refresh the location after the wearer check-in; browser GPS may have changed.
         if self.location_provider is not None:
             ok, fresh = self._safely(self.location_provider)
             if ok and isinstance(fresh, Location):
-                settings = replace(settings, location=fresh)
+                case.settings = replace(case.settings, location=fresh)
 
-        # Find hospitals before composing the contact briefing so it can include the nearest result.
-        ok, found = self._safely(lambda: self.finder.find(settings.location, limit=5))
+    def _find_hospitals(self, case: "_Case", steps, note, retry: bool = False) -> None:
+        case.state.searches += 1
+        ok, found = self._safely(lambda: self.finder.find(case.settings.location, limit=5))
+        again = " (second search)" if retry else ""
         if not ok or not found:
-            note(steps["find_hospitals"], "failed", found if not ok else "the map service returned no hospital")
-            hospitals: list[Hospital] = []
+            note(steps["find_hospitals"], "failed",
+                 (found if not ok else "the map service returned no hospital") + again)
+            case.hospitals = []
         else:
-            hospitals = found
-            note(steps["find_hospitals"], "done", f"{len(hospitals)} found, nearest: {hospitals[0].name} ({hospitals[0].distance_km} km)")
+            case.hospitals = found
+            note(steps["find_hospitals"], "done",
+                 f"{len(found)} found, nearest: {found[0].name} ({found[0].distance_km} km){again}")
+        case.state.hospitals_found = len(case.hospitals)
 
+    def _notify_contacts(self, alert: AlertInfo, case: "_Case", steps, note, result) -> None:
         # Notify contacts even if the map lookup failed.
-        if steps["text_contacts"].status == "pending":
-            result.sms_sent = self._text_contacts(
-                alert,
-                steps["text_contacts"],
-                note,
-                settings,
-                hospitals[0] if hospitals else None,
-                wearer_status,
-            )
-        if not ok or not found:
-            return stop(Outcome.NO_HOSPITAL, "no hospital to approve; a person must call the emergency number")
+        result.sms_sent = self._text_contacts(
+            alert,
+            steps["text_contacts"],
+            note,
+            case.settings,
+            case.hospitals[0] if case.hospitals else None,
+            case.wearer_status,
+        )
+        case.state.contacts_notified = True
 
-        # 4. a person approves
+    def _request_approval(self, alert: AlertInfo, case: "_Case", steps, note, result) -> None:
+        settings, hospitals = case.settings, case.hospitals
         approval_prompt = self._compose(
             lambda: self.assistant.briefing(
                 alert,
@@ -198,7 +264,7 @@ class EmergencyAgent:
                 hospitals[0],
                 audience="approval",
                 test_mode=self.test_mode,
-                wearer_status=wearer_status,
+                wearer_status=case.wearer_status,
             ).text,
             lambda: f"Approve a phone call to a hospital for {settings.wearer_name}? ({alert.describe()})",
         )
@@ -211,22 +277,26 @@ class EmergencyAgent:
         )
         if not ok:
             note(steps["get_approval"], "failed", approval)
-            return stop(Outcome.NOT_APPROVED, "approval could not be asked; no call")
-        if approval is None:
+            case.state.approval = "failed"
+        elif approval is None:
             note(steps["get_approval"], "failed", f"no answer in {settings.approval_seconds:.0f} s; no call will be made")
-            return stop(Outcome.APPROVAL_TIMEOUT, "no approval; no call")
-        if not approval.approved:
+            case.state.approval = "timeout"
+        elif not approval.approved:
             note(steps["get_approval"], "done", "refused" + (f": {approval.note}" if approval.note else ""))
-            return stop(Outcome.NOT_APPROVED, "approval refused; no call")
-        if approval.hospital not in hospitals:
+            case.state.approval = "refused"
+        elif approval.hospital not in hospitals:
             note(steps["get_approval"], "failed", "the chosen hospital was not in the offered list")
-            return stop(Outcome.NOT_APPROVED, "invalid choice; no call")
-        chosen = approval.hospital
-        result.hospital = chosen
-        changed = " (changed by the person)" if chosen != hospitals[0] else ""
-        note(steps["get_approval"], "done", f"approved: {chosen.name}{changed}")
+            case.state.approval = "invalid"
+        else:
+            case.chosen = approval.hospital
+            result.hospital = case.chosen
+            changed = " (changed by the person)" if case.chosen != hospitals[0] else ""
+            note(steps["get_approval"], "done", f"approved: {case.chosen.name}{changed}")
+            case.state.approval = "approved"
 
-        # 5. call the hospital, with the token that proves approval
+    def _call_hospital(self, alert: AlertInfo, case: "_Case", steps, note) -> None:
+        settings, chosen = case.settings, case.chosen
+        # call with the token that proves approval (only a person's approval leads here)
         token = issue_token(chosen, self.clock())
         script = self._compose(
             lambda: self.assistant.briefing(
@@ -235,17 +305,44 @@ class EmergencyAgent:
                 chosen,
                 audience="hospital",
                 test_mode=self.test_mode,
-                wearer_status=wearer_status,
+                wearer_status=case.wearer_status,
             ).text,
             lambda: build_call_script(settings.wearer_name, alert.describe(), settings.location, chosen, self.test_mode),
         )
         ok, placed = self._safely(lambda: self.caller.call(chosen, script, token))
         if not ok:
             note(steps["call_hospital"], "failed", placed)
-            result.outcome = Outcome.CALL_FAILED
+            case.state.call = "failed"
         else:
             note(steps["call_hospital"], "done", f"call placed to {chosen.name}")
-            result.outcome = Outcome.HOSPITAL_CALLED
+            case.state.call = "placed"
+
+    @staticmethod
+    def _finish(result: CaseResult, case: "_Case", note) -> CaseResult:
+        """The outcome is decided by code from what actually happened, never by the planner."""
+        state = case.state
+        if state.wearer == "dismissed":
+            outcome, reason = Outcome.DISMISSED, "alert cancelled by the wearer"
+        elif state.call == "placed":
+            outcome, reason = Outcome.HOSPITAL_CALLED, ""
+        elif state.call == "failed":
+            outcome, reason = Outcome.CALL_FAILED, ""
+        elif state.approval == "timeout":
+            outcome, reason = Outcome.APPROVAL_TIMEOUT, "no approval; no call"
+        elif state.approval == "refused":
+            outcome, reason = Outcome.NOT_APPROVED, "approval refused; no call"
+        elif state.approval == "invalid":
+            outcome, reason = Outcome.NOT_APPROVED, "invalid choice; no call"
+        elif state.approval == "failed":
+            outcome, reason = Outcome.NOT_APPROVED, "approval could not be asked; no call"
+        elif state.searches and not state.hospitals_found:
+            outcome, reason = Outcome.NO_HOSPITAL, "no hospital to approve; a person must call the emergency number"
+        else:  # should not happen: the loop guard ended the case early
+            outcome, reason = Outcome.NOT_APPROVED, "case ended before approval; no call"
+        for step in result.plan:
+            if step.status == "pending":
+                note(step, "skipped", reason)
+        result.outcome = outcome
         return result
 
     def _text_contacts(
@@ -326,6 +423,11 @@ def write_case(result: CaseResult, alert: AlertInfo, path: Path = LOG_PATH) -> N
         "events": [
             {"time": e.time.isoformat(), "step": e.step, "status": e.status, "detail": e.detail}
             for e in result.events
+        ],
+        "planner": result.planner,
+        "proposed_plan": result.proposed_plan,
+        "decisions": [
+            {"action": d.action, "source": d.source, "reason": d.reason} for d in result.decisions
         ],
     }
     path.parent.mkdir(parents=True, exist_ok=True)

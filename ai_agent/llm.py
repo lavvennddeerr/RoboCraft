@@ -115,6 +115,12 @@ class TriageAssistant:
                 "warning": self._warning,
             }
 
+    def ask_json(self, system: str, prompt: str) -> dict[str, Any] | None:
+        """One JSON answer from the local model, or None (not configured, unreachable, invalid).
+        The caller must validate every field: the answer is only a suggestion."""
+        answer, _warning = self._query(system, prompt)
+        return answer
+
     def contextualize_alert(self, alert: AlertInfo) -> TextResult:
         facts = self._alert_facts(alert)
         fallback = f"{facts} Are you feeling okay? You can ask for help now or cancel if this is a false alarm."

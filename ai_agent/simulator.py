@@ -42,6 +42,7 @@ from ai_agent.models import (
     haversine_km,
 )
 from ai_agent.ntfy_approval import POLL_SECONDS, NtfyApprovalRequest
+from ai_agent.planner import make_planner
 from ai_agent.settings import Settings, load_settings
 from ai_agent.tools import (
     DryRunCaller,
@@ -715,6 +716,12 @@ class SimulatorRuntime:
                             }
                             for step in result.plan
                         ],
+                        "planner": result.planner,
+                        "proposed_plan": result.proposed_plan,
+                        "decisions": [
+                            {"action": d.action, "source": d.source, "reason": d.reason}
+                            for d in result.decisions
+                        ],
                     }
                     if result is not None
                     else None
@@ -775,10 +782,18 @@ class SimulatorRuntime:
                 test_mode=True,
                 assistant=self.assistant,
                 location_provider=self._get_location,
+                planner=make_planner(self.assistant, os.environ.get("AGENT_PLANNER", "")),
             )
             calls = getattr(self.caller, "calls", None)
             calls_before = len(calls) if calls is not None else 0
             result = agent.handle(alert)
+            print(
+                f"Case {result.case_id}: planner={result.planner}; "
+                f"plan: {' -> '.join(result.proposed_plan)}\n  decisions: "
+                + " -> ".join(f"{d.action} ({d.source})" for d in result.decisions)
+                + f"\n  outcome: {result.outcome.value}",
+                flush=True,
+            )
             call_script = (
                 calls[-1][1] if calls is not None and len(calls) > calls_before else None
             )
@@ -1026,6 +1041,13 @@ def main() -> None:
         print(f"Listening on {args.host}; the page must still be opened as localhost or 127.0.0.1.")
     print("Synthetic sensor data only. A real hospital is never called.")
     print(f"Approved hospital call: {runtime.snapshot()['call_mode']}")
+    planner = make_planner(runtime.assistant, os.environ.get("AGENT_PLANNER", "")).name
+    print(
+        "Agent planner: "
+        + ("local LLM picks each step from the allowed actions (fixed plan as fallback)"
+           if planner == "llm" else "fixed plan"),
+        flush=True,
+    )
     if isinstance(runtime.sms, ContactAlertSender):
         print(f"Emergency contacts are told by: {runtime.sms.channels}")
     elif isinstance(runtime.sms, NtfyNotifier):
