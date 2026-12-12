@@ -2,7 +2,8 @@
 
 An AI-powered emergency detection and response coordination system developed by **Team APEX** for **RoboCraft 2.0.0 – Phase 2**, under the *Emergency and Crisis Management* track.
 
-Live Guard AI analyzes wrist-based PPG signals and 3-axis accelerometer data (`X`, `Y`, `Z`) to detect abnormal resting heart rates, taking each wearer's personalized baseline into account. It then coordinates emergency notifications and hospital calls through a human-approved response workflow.
+Live Guard AI analyzes wrist-based PPG signals and 3-axis accelerometer data (`X`, `Y`, `Z`) to detect a heart rate that stays outside the safe range for the current activity (rest or
+exercise), taking each wearer's personalized resting baseline into account. It then coordinates emergency notifications and hospital calls through a human-approved response workflow.
 
 > **Disclaimer:** This is a student competition prototype. It is not a clinically validated medical device and does not provide medical diagnoses.
 
@@ -24,13 +25,21 @@ The system consists of four main components:
 **File:** `ai_agent/detector.py`
 
 - Evaluates sensor windows over time.
-- Manages detection states: `normal`, `watching`, `remeasure`, `signal_lost`, `alert`, and `alert_open`.
-- Supports personalized resting heart-rate ranges and persistence settings through `PatientProfile`.
+- Manages detection states: `normal`, `watching`, `remeasure`, `signal_lost`, `alert`, `alert_open`, and `snoozed`.
+- Uses the accelerometer to pick rest or exercise limits (see the safety notes below).
+- Supports personalized resting heart-rate ranges and persistence settings through `PatientProfile`,
+  learned automatically in patient mode (`ai_agent/calibration.py`).
 
 ### 3. Emergency Agent & Human Approval
-**Files:** `ai_agent/agent.py`, `ai_agent/approval.py`, `ai_agent/interaction.py`
+**Files:** `ai_agent/agent.py`, `ai_agent/planner.py`, `ai_agent/approval.py`, `ai_agent/interaction.py`, `ai_agent/ntfy_approval.py`
 
 - Coordinates the emergency response workflow.
+- With a local LLM (optional, see below), the model proposes a plan and picks each next step from
+  the actions the code allows at that moment. The code decides what is allowed: the wearer is asked
+  first, and no call is made without a person's approval. Without an LLM, or if its answer is
+  invalid, the fixed plan is used. The watch page shows the goal, the plan and every decision with
+  who made it: **LLM**, **الخطة الثابتة** (fixed plan) or **قواعد الكود** (code rules: only one
+  action was allowed).
 - Starts a countdown for the wearer to dismiss a false alarm.
 - Tells the emergency contact by SMS and voice call (Twilio) with an ntfy backup, or dry-run when nothing is configured; the contact chooses and approves the hospital from their phone.
 - Looks up nearby hospitals.
@@ -55,6 +64,7 @@ Live-Guard-AI/
 ├── ai_agent/
 │   ├── agent.py
 │   ├── approval.py
+│   ├── calibration.py
 │   ├── check_tools.py
 │   ├── demo.py
 │   ├── detector.py
@@ -63,6 +73,8 @@ Live-Guard-AI/
 │   ├── llm.py
 │   ├── live_tools.py
 │   ├── models.py
+│   ├── ntfy_approval.py
+│   ├── planner.py
 │   ├── simulator.py
 │   ├── settings.py
 │   └── tools.py
@@ -83,6 +95,14 @@ Live-Guard-AI/
 │   ├── hr_model.joblib
 │   └── metrics.json
 │
+├── smartwatch_simulator/
+│   ├── index.html
+│   ├── script.js
+│   └── style.css
+│
+├── experiments/
+│   └── Manual one-off scripts (not needed to run the project)
+│
 ├── tests/
 │   └── Unit test suite
 │
@@ -97,6 +117,17 @@ Live-Guard-AI/
 ---
 
 ## Setup & Run
+
+### Requirements
+
+- **Python 3.13** (3.12 also works), or Docker Desktop instead of Python.
+- The packages in [requirements.txt](requirements.txt), installed by `pip` below: `numpy`,
+  `scipy`, `scikit-learn`, `joblib`, `python-dotenv`, `twilio`. The trained heart-rate model
+  (`models/hr_model.joblib`) is in the repository; nothing has to be trained or downloaded.
+- A browser (Chrome, Edge or Firefox) and an internet connection for the hospital map
+  (OpenStreetMap). Without internet the agent still runs and reports that no hospital was found.
+- **Optional:** [Ollama](https://ollama.com) with the `qwen2.5:3b` model (about 2 GB on disk) for the
+  local LLM. Everything works without it; see [Optional: local LLM](#optional-local-llm-ollama--qwen253b).
 
 ### Quick start (for the jury or any new computer)
 
@@ -122,6 +153,10 @@ Without Docker Compose:
 docker build -t live-guard-ai .
 docker run --rm -p 127.0.0.1:8765:8765 live-guard-ai
 ```
+
+The local LLM is not available in Docker: the LLM must be on `127.0.0.1`, and inside the container
+that is the container itself. Docker runs with the fixed plan and the built-in rules; use Option B
+for the LLM.
 
 Run the tests or the console demo in the container:
 
@@ -158,6 +193,59 @@ Then open <http://127.0.0.1:8765>. If PowerShell refuses to run `Activate.ps1`, 
 > Open the page as `localhost` or `127.0.0.1`, not by the computer's IP address: browsers only
 > share GPS with secure or local pages, and the server refuses other addresses.
 
+The server is ready when it prints `Simulator: http://127.0.0.1:8765` and the planner it uses
+(`Agent planner: local LLM ...` or `Agent planner: fixed plan`). Stop it with `Ctrl+C`.
+
+#### If Windows blocks scipy
+
+On Windows 11 with **Smart App Control** on, starting the simulator or the tests can fail with
+`ImportError: DLL load failed ... An Application Control policy has blocked this file`, from
+`scipy`. Do not turn Smart App Control off. Instead, install an older scipy whose files Windows accepts, in the virtual environment only:
+
+```powershell
+pip install scipy==1.16.3
+python -c "import scipy.signal, sklearn; print('ok')"
+```
+
+`scipy 1.16.3` works with the pinned `numpy` and `scikit-learn` and all tests pass with it. Do not
+run `pip install -r requirements.txt` again afterwards: it would put back the blocked version.
+If it is still blocked, use Docker (Option A), which is not affected.
+
+### Optional: local LLM (Ollama + qwen2.5:3b)
+
+The LLM writes the wearer check-in and the briefings, reads the wearer's typed reply, and plans the
+agent's steps within the code's rules. It runs only on this computer: the app refuses any LLM
+address that is not `127.0.0.1`/`localhost`, so health data and location never leave it.
+
+1. Install Ollama from <https://ollama.com/download> (Windows and macOS installer; Linux:
+   `curl -fsSL https://ollama.com/install.sh | sh`). It runs in the background on port 11434.
+2. Download the model (about 2 GB, once):
+
+   ```bash
+   ollama pull qwen2.5:3b
+   ```
+
+3. Keep the model loaded, so the first alert does not wait for it to load (10 s or more).
+   Windows: `setx OLLAMA_KEEP_ALIVE -1`, then quit Ollama from the tray and start it again.
+   macOS/Linux: set `OLLAMA_KEEP_ALIVE=-1` in Ollama's environment.
+4. Add to `.env` (create it as shown under Configure):
+
+   ```dotenv
+   LLM_PROVIDER=openai
+   LLM_API_KEY=ollama
+   LLM_MODEL=qwen2.5:3b
+   LLM_BASE_URL=http://127.0.0.1:11434/v1
+   LLM_TIMEOUT_SECONDS=8
+   ```
+
+   `LLM_API_KEY` must not be empty, but Ollama ignores its value.
+5. Restart the simulator. It prints `Agent planner: local LLM ...`, and the bar under the watch says
+   `local LLM enabled`. To keep the LLM for text but use the fixed plan, add `AGENT_PLANNER=fixed`.
+
+A graphics card is optional: `qwen2.5:3b` answers in about half a second on a 6 GB GPU and usually in a
+few seconds on a CPU with 8 GB of RAM. If the model is slow, stopped or missing, every step falls back to
+the fixed plan and built-in rules, and the page says `LLM fallback active`.
+
 ### Configure (optional)
 
 Copy the template and fill in only what you need:
@@ -176,8 +264,9 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 | `COUNTDOWN_SECONDS`, `APPROVAL_SECONDS` | Time to answer the check-in (default 30) and to approve the call (default 60) |
 | `PATIENT_REST_MIN_BPM`, `PATIENT_REST_MAX_BPM`, `PATIENT_PERSIST_SECONDS` | Resting heart-rate limits (default 40–120 BPM, 30 s) |
 | `SIMULATOR_ENABLE_NTFY`, `NTFY_TOPIC` | Opt in to public ntfy.sh test notifications |
-| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS` | Optional **local** model (loopback only) |
-| `TWILIO_*`, `TEST_PHONE_NUMBER`, `HOSPITAL_TEST_NUMBER` | SMS and call to the emergency contact; real call to the team phone that plays the hospital (see Twilio setup) |
+| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS` | Optional **local** model (loopback only, timeout up to 10 s); see Optional: local LLM |
+| `AGENT_PLANNER` | `fixed` to use the fixed plan even when the LLM is configured |
+| `TWILIO_*` (including `TWILIO_VOICE_ALERTS`), `TEST_PHONE_NUMBER`, `HOSPITAL_TEST_NUMBER` | SMS and call to the emergency contact; real call to the team phone that plays the hospital (see Twilio setup) |
 
 > Keep your `.env` file private. Never commit API credentials, tokens, or personal information.
 > Docker never copies `.env` into the image; Compose passes it in at run time if it exists.
@@ -188,7 +277,8 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 python -m unittest discover -s tests -t .
 ```
 
-The project includes **222 unit tests**.
+The project includes **280 unit tests**; the run ends with `OK`. They need neither internet nor
+Ollama, and they send nothing.
 
 ### Run Demonstrations
 
@@ -198,15 +288,75 @@ python -m ai_agent.demo --offline   # no internet: fake sample hospitals, nothin
 python -m ai_agent.demo --console   # you answer the countdown and approve yourself
 ```
 
+### Ready test inputs
+
+Everything below works with no `.env`. Nothing is sent, and the hospital call is a dry run.
+
+**Sensor scenarios** (buttons to the side of the watch; the browser generates 8-second PPG and
+motion windows every 2 s and the Python model estimates the heart rate from them):
+
+| Button | What it generates | Expected result |
+|---|---|---|
+| وضع طبيعي (راحة) | Resting heart rate 58–80 BPM, no movement | Normal |
+| تمرين رياضي (نبض مرتفع + حركة) | Resting rate + 55–95 BPM, arm movement 0.35–0.8 g | No alert: exercise limits 50–180 BPM |
+| نبض مرتفع مستمر أثناء الراحة | 135–172 BPM, no movement | Alert after about 30–40 s, then a 30 s check-in on the watch |
+| محاكاة نبض خطر (on the watch) or the side (SOS) button | Same as the row above | Same as the row above |
+| إعادة ضبط | Back to normal mode and resting data | |
+
+**Wearer replies** during the check-in. The buttons act directly. Typed replies are read by the
+built-in rules or the local LLM, and anything unclear asks for help:
+
+| Reply | Result |
+|---|---|
+| Button إلغاء: كنت أتمرن or إلغاء: قراءة خاطئة | Alert dismissed; quiet for 10 minutes |
+| Button اطلب المساعدة الآن, or no answer before the countdown ends | Help requested |
+| Typed: `أشعر بدوار وضيق نفس` or `chest pain` | Help requested (symptom safety rule) |
+| Typed: `لا أعرف` | Help requested |
+| Typed: `أنا بخير، صعدت الدرج للتو` or `I'm fine, I just climbed the stairs` | Without the LLM: dismissed. With the LLM: help requested, because the model can only make a reply more urgent, never dismiss on its own |
+
+**Jury panel** (لوحة التحكيم, under the controls). It returns at once, with no alert:
+
+| User | Usual resting BPM | BPM | Result |
+|---|---|---|---|
+| مستخدم عادي (normal) | | `160` | High (range 40–120) |
+| مستخدم عادي (normal) | | `100` | Normal |
+| مستخدم عادي (normal) | | `35` | Low |
+| مستخدم مريض (patient) | `74` | `100` | High: this patient's learned range is about 61–85 |
+| مستخدم مريض (patient) | `100` | `100` | Normal (range about 87–111) |
+
+The usual resting BPM must be between 48 and 112.
+
+**Console demo without a browser:** `python -m ai_agent.demo --offline` (sample hospitals, nothing sent).
+
+### Suggested first case for a judge (about 3 minutes)
+
+1. Start the simulator and open <http://127.0.0.1:8765>. Allow or deny location; both work.
+2. Choose **عادي (40–120 BPM)** and press **وضع طبيعي (راحة)**. After a few seconds the watch
+   shows a resting heart rate.
+3. Press **نبض مرتفع مستمر أثناء الراحة**. The heart rate rises, and after about 30–40 s the watch
+   asks the wearer if they are OK, with a 30 s countdown.
+4. Type `أشعر بدوار وضيق نفس` and press **إرسال الرد** (or press **اطلب المساعدة الآن**).
+5. Watch the agent panel next to the watch fill in: the goal, the proposed plan, and each decision
+   with who made it and why.
+6. Without `.env`, approve in the **contact phone** panel: choose a hospital to call, or refuse.
+   With ntfy or Twilio set up, the approval arrives on the contact's phone instead. The call is a
+   dry run; a real hospital is never called.
+7. Press **إغلاق الحالة**. Then press **تمرين رياضي** for a minute: the heart rate is just as high,
+   but no alert, because the wearer is moving.
+
+Run the exercise case after the alert case, or press **إعادة ضبط** in between: for 3 minutes after
+exercise the exercise limits still apply, so a high resting rate then alerts only above 180 BPM.
+
 ---
 
 ## Key Features
 
-- **Motion-Aware Heart Rate Estimation:** Uses PPG and 3-axis accelerometer data to identify motion-related noise and distinguish activity-related heart rate elevation from abnormal resting readings.
+- **Motion-Aware Heart Rate Estimation:** Uses PPG and 3-axis accelerometer data to identify motion-related noise and to apply rest or exercise limits.
 - **Signal Quality Assessment:** Evaluates signal reliability before using measurements for emergency detection.
 - **Personalized Patient Baseline:** Uses `PatientProfile` to customize resting heart-rate limits and detection persistence for each wearer.
 - **Time-Based Emergency Detection:** Evaluates readings over time to reduce false alarms and identify potential emergencies.
 - **Human-in-the-Loop Approval:** Requires explicit human approval and a valid `ApprovalToken` before placing a hospital call.
+- **Local LLM Planner (optional):** A local model plans the agent's steps within rules the code enforces, with the fixed plan as fallback.
 - **Emergency Response Coordination:** Supports wearer countdowns, contact notifications, hospital lookup, and approved emergency calls.
 - **Audit Logging:** Records emergency case events for traceability.
 - **Cross-Machine Docker Execution:** Provides a reproducible environment for running tests and demos across different machines.
@@ -230,7 +380,7 @@ configured `LOCATION_LAT` / `LOCATION_LON` are used for fallback. Each sensor wi
 current location to the local backend, which uses it for hospital lookup and briefings.
 
 Choose **Normal** or **Patient calibration**. In patient mode,
-start the normal 74 BPM scenario and let calibration converge before trying the high-rate case.
+start the resting scenario and let calibration finish (about 15–40 s) before trying the high-rate case.
 The high-resting-heart-rate case must persist through the detector's configured time before the
 wearer countdown starts. The buttons in the countdown send a real response to the Python agent.
 If the wearer does not answer within the countdown, the agent finds nearby hospitals on
@@ -287,21 +437,17 @@ Safety and current prototype limits:
   `SIMULATOR_ENABLE_NTFY=true` turns ntfy on with a random topic printed by the server.
 - Live browser coordinates are sent to the local bridge and to OpenStreetMap for hospital
   discovery. If location permission is unavailable, the configured simulated coordinates are used.
-- Optional LLM assistance can tailor the wearer check-in, classify free-text responses, and compose
-  contact/approval/call briefings. It is not part of the safety-critical detector or baseline
-  learner. Without a configured key, or if the local service fails, deterministic safeguards and
-  templates remain active.
+- Optional LLM assistance can tailor the wearer check-in, classify free-text responses, compose
+  contact/approval/call briefings, and plan the agent's steps within the code's rules. It is not part
+  of the safety-critical detector or baseline learner, and it can never dismiss an alert or allow a
+  call on its own. Without `LLM_API_KEY` and `LLM_MODEL`, or if the local service fails,
+  deterministic safeguards, templates and the fixed plan remain active.
 - For privacy, LLM requests are restricted to loopback endpoints (`localhost`, `127.0.0.1`, or
   `::1`); public OpenAI/Gemini endpoints are deliberately rejected so heart-rate data, precise
-  location, and wearer text are not sent to third parties. Example local OpenAI-compatible settings:
-
-  ```dotenv
-  LLM_PROVIDER=openai
-  LLM_API_KEY=your-local-server-token
-  LLM_MODEL=your-local-model
-  LLM_BASE_URL=http://127.0.0.1:8000/v1
-  LLM_TIMEOUT_SECONDS=4
-  ```
+  location, and wearer text are not sent to third parties. The planner is given only the state of
+  the case (for example "contacts notified: yes"), never names, phone numbers, location or the
+  wearer's words. Settings for Ollama are under Optional: local LLM; any other local
+  OpenAI-compatible server works the same way.
 
 - The accelerometer decides which limits apply. At rest: the resting range (40–120 BPM, or the
   patient's). While moving: the exercise limits (50–180 BPM). For 3 minutes after exercise that
