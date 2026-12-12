@@ -4,8 +4,10 @@ Goal: "get help for a wearer whose heart rate stayed outside the safe range whil
 
 The plan (visible, with a status for every step):
   1. warn_wearer     countdown; the wearer can cancel with a reason. Silence means they may be unable to answer.
-  2. text_contacts   SMS to the saved contacts.
+  2. text_contacts   SMS to the saved contacts (sent even if no hospital was found).
   3. find_hospitals  nearest hospitals from a map service.
+  Steps 2 and 3 are listed in this order, but the hospital search runs first so the contacts'
+  message can name the nearest hospital.
   4. get_approval    a person approves (and may change) the hospital. No approval, no call.
   5. call_hospital   only with an approval token.
 
@@ -20,7 +22,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -28,7 +30,8 @@ from typing import Callable
 
 from ai_agent.approval import issue_token
 from ai_agent.interaction import Interaction
-from ai_agent.models import AlertInfo, Hospital, ToolError
+from ai_agent.llm import TriageAssistant
+from ai_agent.models import AlertInfo, Hospital, Location, ToolError
 from ai_agent.settings import Settings
 from ai_agent.tools import (
     HospitalCaller,
@@ -108,11 +111,15 @@ class EmergencyAgent:
         settings: Settings,
         test_mode: bool = True,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        assistant: TriageAssistant | None = None,
+        location_provider: Callable[[], Location] | None = None,
     ) -> None:
         self.finder, self.sms, self.caller = finder, sms, caller
         self.interaction, self.settings = interaction, settings
         self.test_mode = test_mode  # messages say they are tests. Keep True until a real deployment.
         self.clock = clock
+        self.assistant = assistant
+        self.location_provider = location_provider
 
     def handle(self, alert: AlertInfo) -> CaseResult:
         settings = self.settings
@@ -133,37 +140,71 @@ class EmergencyAgent:
             return result
 
         # 1. warn the wearer
+        check_in = self._compose(
+            lambda: self.assistant.contextualize_alert(alert).text,
+            lambda: f"Possible emergency: {alert.describe()}. Cancel if you are fine.",
+        )
         ok, response = self._safely(
             lambda: self.interaction.ask_wearer(
-                f"Possible emergency: {alert.describe()}. Cancel if you are fine.", settings.countdown_seconds
+                check_in, settings.countdown_seconds
             )
         )
         if not ok:  # the countdown itself failed; that is NOT "the wearer is fine", so carry on
             note(steps["warn_wearer"], "failed", response)
+            wearer_status = "wearer check-in unavailable"
         elif response is None:
             note(steps["warn_wearer"], "done", f"no answer in {settings.countdown_seconds:.0f} s")
+            wearer_status = "no response during check-in"
         elif response.kind == "dismiss":
             note(steps["warn_wearer"], "done", f"wearer cancelled: {response.reason}")
             return stop(Outcome.DISMISSED, "alert cancelled by the wearer")
         else:
             note(steps["warn_wearer"], "done", "wearer asked for help")
+            wearer_status = "wearer requested help"
 
-        # 2. text the contacts
-        if steps["text_contacts"].status == "pending":
-            result.sms_sent = self._text_contacts(alert, steps["text_contacts"], note)
+        # Refresh the location after the wearer check-in; browser GPS may have changed.
+        if self.location_provider is not None:
+            ok, fresh = self._safely(self.location_provider)
+            if ok and isinstance(fresh, Location):
+                settings = replace(settings, location=fresh)
 
-        # 3. find hospitals
+        # Find hospitals before composing the contact briefing so it can include the nearest result.
         ok, found = self._safely(lambda: self.finder.find(settings.location, limit=5))
         if not ok or not found:
             note(steps["find_hospitals"], "failed", found if not ok else "the map service returned no hospital")
+            hospitals: list[Hospital] = []
+        else:
+            hospitals = found
+            note(steps["find_hospitals"], "done", f"{len(hospitals)} found, nearest: {hospitals[0].name} ({hospitals[0].distance_km} km)")
+
+        # Notify contacts even if the map lookup failed.
+        if steps["text_contacts"].status == "pending":
+            result.sms_sent = self._text_contacts(
+                alert,
+                steps["text_contacts"],
+                note,
+                settings,
+                hospitals[0] if hospitals else None,
+                wearer_status,
+            )
+        if not ok or not found:
             return stop(Outcome.NO_HOSPITAL, "no hospital to approve; a person must call the emergency number")
-        hospitals: list[Hospital] = found
-        note(steps["find_hospitals"], "done", f"{len(hospitals)} found, nearest: {hospitals[0].name} ({hospitals[0].distance_km} km)")
 
         # 4. a person approves
+        approval_prompt = self._compose(
+            lambda: self.assistant.briefing(
+                alert,
+                settings.location,
+                hospitals[0],
+                audience="approval",
+                test_mode=self.test_mode,
+                wearer_status=wearer_status,
+            ).text,
+            lambda: f"Approve a phone call to a hospital for {settings.wearer_name}? ({alert.describe()})",
+        )
         ok, approval = self._safely(
             lambda: self.interaction.ask_approval(
-                f"Approve a phone call to a hospital for {settings.wearer_name}? ({alert.describe()})",
+                approval_prompt,
                 hospitals,
                 settings.approval_seconds,
             )
@@ -187,7 +228,17 @@ class EmergencyAgent:
 
         # 5. call the hospital, with the token that proves approval
         token = issue_token(chosen, self.clock())
-        script = build_call_script(settings.wearer_name, alert.describe(), settings.location, chosen, self.test_mode)
+        script = self._compose(
+            lambda: self.assistant.briefing(
+                alert,
+                settings.location,
+                chosen,
+                audience="hospital",
+                test_mode=self.test_mode,
+                wearer_status=wearer_status,
+            ).text,
+            lambda: build_call_script(settings.wearer_name, alert.describe(), settings.location, chosen, self.test_mode),
+        )
         ok, placed = self._safely(lambda: self.caller.call(chosen, script, token))
         if not ok:
             note(steps["call_hospital"], "failed", placed)
@@ -197,25 +248,55 @@ class EmergencyAgent:
             result.outcome = Outcome.HOSPITAL_CALLED
         return result
 
-    def _text_contacts(self, alert: AlertInfo, step: Step, note) -> int:
-        text = build_sms(
-            self.settings.wearer_name,
-            alert.describe(),
-            alert.time.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-            self.settings.location,
-            self.test_mode,
+    def _text_contacts(
+        self,
+        alert: AlertInfo,
+        step: Step,
+        note,
+        settings: Settings,
+        hospital: Hospital | None,
+        wearer_status: str,
+    ) -> int:
+        text = self._compose(
+            lambda: self.assistant.briefing(
+                alert,
+                settings.location,
+                hospital,
+                audience="contacts",
+                test_mode=self.test_mode,
+                wearer_status=wearer_status,
+            ).text,
+            lambda: build_sms(
+                settings.wearer_name,
+                alert.describe(),
+                alert.time.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                settings.location,
+                self.test_mode,
+            ),
         )
         sent, problems = 0, []
-        for contact in self.settings.contacts:
+        for contact in settings.contacts:
             ok, answer = self._safely(lambda c=contact: self.sms.send(c, text))
             if ok:
                 sent += 1
             else:
                 problems.append(answer)
-        total = len(self.settings.contacts)
+        total = len(settings.contacts)
         detail = f"{sent} of {total} sent" + ("; " + "; ".join(problems) if problems else "")
         note(step, "failed" if sent == 0 else "done", detail)
         return sent
+
+    def _compose(self, with_assistant: Callable[[], str], template: Callable[[], str]) -> str:
+        """Text from the assistant if there is one, else the fixed template. A broken assistant
+        must never stop the emergency plan, so any error falls back to the template."""
+        if self.assistant is not None:
+            try:
+                text = with_assistant()
+                if isinstance(text, str) and text.strip():
+                    return text
+            except Exception:
+                pass
+        return template()
 
     @staticmethod
     def _safely(action: Callable) -> tuple[bool, object]:

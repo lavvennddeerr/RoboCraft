@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -99,17 +100,25 @@ class OpenStreetMapFinder:
 
     radii_km: tuple[float, ...] = SEARCH_RADII_KM
     urls: tuple[str, ...] = OVERPASS_URLS
-    timeout: float = 30.0
+    timeout: float = 30.0  # for one request
+    # For the whole search. Without it, every radius x every server could each wait the full
+    # timeout (3 x 2 x 30 s = 3 minutes) while a person waits for the hospital list.
+    budget_seconds: float = 45.0
     download: Callable[[str, str, float], bytes] = _download  # replaced in tests
+    clock: Callable[[], float] = time.monotonic  # replaced in tests
 
     def find(self, location: Location, limit: int = 5) -> list[Hospital]:
         last_problem = "no answer"
+        deadline = self.clock() + self.budget_seconds
         for radius in self.radii_km:
             query = overpass_query(location, radius)
             answer = None
             for url in self.urls:
+                remaining = deadline - self.clock()
+                if remaining <= 0:
+                    raise ToolError(f"no hospital found with the map service in time ({last_problem})")
                 try:
-                    answer = json.loads(self.download(url, query, self.timeout))
+                    answer = json.loads(self.download(url, query, min(self.timeout, remaining)))
                     break
                 except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
                     last_problem = type(error).__name__

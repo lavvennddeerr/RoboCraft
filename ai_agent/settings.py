@@ -49,9 +49,11 @@ def _profile_from_env(env: Mapping[str, str], defaults: PatientProfile) -> Patie
     raw_persist = env.get("PATIENT_PERSIST_SECONDS", "").strip()
     raw_label = env.get("PATIENT_PROFILE_LABEL", "").strip()
 
-    rest_min = float(raw_min) if raw_min else defaults.rest_min_bpm
-    rest_max = float(raw_max) if raw_max else defaults.rest_max_bpm
-    persist = float(raw_persist) if raw_persist else defaults.persist_seconds
+    rest_min = _number(env, "PATIENT_REST_MIN_BPM", defaults.rest_min_bpm)
+    rest_max = _number(env, "PATIENT_REST_MAX_BPM", defaults.rest_max_bpm)
+    persist = (
+        _number(env, "PATIENT_PERSIST_SECONDS", 0.0) if raw_persist else defaults.persist_seconds
+    )
     label = raw_label or (
         "customized"
         if (raw_min or raw_max or raw_persist)
@@ -65,18 +67,29 @@ def _profile_from_env(env: Mapping[str, str], defaults: PatientProfile) -> Patie
     )
 
 
+def _number(env: Mapping[str, str], key: str, default: float) -> float:
+    """A number from the environment. A missing or blank value (KEY=) means the default."""
+    raw = (env.get(key) or "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        raise ValueError(f"{key} must be a number") from None
+
+
 def settings_from_env(env: Mapping[str, str]) -> Settings:
     defaults = Settings()
     return Settings(
         wearer_name=env.get("WEARER_NAME", "").strip() or defaults.wearer_name,
         contacts=parse_contacts(env.get("CONTACTS", "")),
         location=Location(
-            float(env.get("LOCATION_LAT", DEFAULT_LAT)),
-            float(env.get("LOCATION_LON", DEFAULT_LON)),
+            _number(env, "LOCATION_LAT", DEFAULT_LAT),
+            _number(env, "LOCATION_LON", DEFAULT_LON),
             "simulated",
         ),
-        countdown_seconds=float(env.get("COUNTDOWN_SECONDS", defaults.countdown_seconds)),
-        approval_seconds=float(env.get("APPROVAL_SECONDS", defaults.approval_seconds)),
+        countdown_seconds=_number(env, "COUNTDOWN_SECONDS", defaults.countdown_seconds),
+        approval_seconds=_number(env, "APPROVAL_SECONDS", defaults.approval_seconds),
         patient_profile=_profile_from_env(env, defaults.patient_profile),
     )
 
