@@ -808,15 +808,48 @@ async function pollLoop() {
 
 /* ---------------- buttons ---------------- */
 
-document.getElementById("btnTriggerAlert").addEventListener("click", () => setScenario("danger"));
-document.getElementById("sideBtn").addEventListener("click", () => setScenario("danger"));
-document.getElementById("simNormalBtn").addEventListener("click", () => setScenario("rest"));
-document.getElementById("simExerciseBtn").addEventListener("click", () => setScenario("exercise"));
-document.getElementById("simDangerBtn").addEventListener("click", () => setScenario("danger"));
+// Display only: mark the last scenario button pressed until another scenario or reset.
+const SCENARIO_BUTTONS = ["simNormalBtn", "simExerciseBtn", "simDangerBtn", ...Object.keys(CONTEXT_SCENARIOS)];
+
+function markScenario(id) {
+  SCENARIO_BUTTONS.forEach((buttonId) => {
+    const button = document.getElementById(buttonId);
+    const selected = buttonId === id;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-pressed", selected ? "true" : "false");
+  });
+}
+
+document.getElementById("btnTriggerAlert").addEventListener("click", () => {
+  markScenario("simDangerBtn");
+  setScenario("danger");
+});
+document.getElementById("sideBtn").addEventListener("click", () => {
+  markScenario("simDangerBtn");
+  setScenario("danger");
+});
+document.getElementById("simNormalBtn").addEventListener("click", () => {
+  markScenario("simNormalBtn");
+  setScenario("rest");
+});
+document.getElementById("simExerciseBtn").addEventListener("click", () => {
+  markScenario("simExerciseBtn");
+  setScenario("exercise");
+});
+document.getElementById("simDangerBtn").addEventListener("click", () => {
+  markScenario("simDangerBtn");
+  setScenario("danger");
+});
 Object.entries(CONTEXT_SCENARIOS).forEach(([id, steps]) =>
-  document.getElementById(id).addEventListener("click", () => playSequence(steps)));
+  document.getElementById(id).addEventListener("click", () => {
+    markScenario(id);
+    playSequence(steps);
+  }));
 ["crownBtn", "simResetBtn"].forEach((id) =>
-  document.getElementById(id).addEventListener("click", resetAll));
+  document.getElementById(id).addEventListener("click", () => {
+    markScenario(null);
+    resetAll();
+  }));
 document.getElementById("btnEndCall").addEventListener("click", closeCase);
 
 document.getElementById("btnOpenProfile").addEventListener("click", () => showView("profile"));
