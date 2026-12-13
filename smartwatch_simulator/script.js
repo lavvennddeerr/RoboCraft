@@ -217,8 +217,17 @@ function applySnapshot(snapshot) {
   } else if (snapshot.location && state.geolocationActive) {
     setLocation(state.location);
   }
+  // The model is "enabled" while it answers; a job whose last answer was rejected is named,
+  // so one rejected sentence does not hide that the other jobs still use the model.
+  const jobsOnFallback = snapshot.llm && snapshot.llm.jobs
+    ? Object.entries(snapshot.llm.jobs)
+      .filter(([, job]) => job.mode !== "local model")
+      .map(([name]) => name)
+    : [];
   const llmText = snapshot.llm && snapshot.llm.enabled
-    ? "local LLM enabled"
+    ? jobsOnFallback.length
+      ? `local LLM enabled (template used for: ${jobsOnFallback.join(", ")})`
+      : "local LLM enabled"
     : snapshot.llm && snapshot.llm.warning
       ? snapshot.llm.warning
       : "LLM fallback active";
@@ -603,6 +612,11 @@ class Vitals {
       this.base = rand(127, 133);
       this.moveTarget = rand(0.07, 0.1);
       this.tau = 3;
+    } else if (name === "lightSettle") {
+      // still pottering about, and the pulse settles back near rest
+      this.base = this.rest + rand(10, 20);
+      this.moveTarget = rand(0.07, 0.1);
+      this.tau = 8;
     } else if (name === "rising") {
       // still wrist, pulse climbing steadily from about 100 BPM
       this.base = Math.max(this.hr, rand(100, 105));
@@ -720,6 +734,9 @@ async function setScenario(name, keepSequence = false) {
    the last step lasts until another button is pressed. */
 const CONTEXT_SCENARIOS = {
   ctxLight: [["light", 0]],
+  // over the limit for about 35-40 s, then back: inside the 30 s quiet window, so the
+  // wearer is not asked if the judge says "watch quietly" (the code rules still apply)
+  ctxSettle: [["light", 40], ["lightSettle", 0]],
   ctxRecoveryOk: [["hardExercise", 60], ["rest", 0]],
   ctxRecoveryStuck: [["hardExercise", 60], ["stuck", 0]],
   ctxRising: [["rest", 6], ["rising", 0]],
@@ -791,15 +808,48 @@ async function pollLoop() {
 
 /* ---------------- buttons ---------------- */
 
-document.getElementById("btnTriggerAlert").addEventListener("click", () => setScenario("danger"));
-document.getElementById("sideBtn").addEventListener("click", () => setScenario("danger"));
-document.getElementById("simNormalBtn").addEventListener("click", () => setScenario("rest"));
-document.getElementById("simExerciseBtn").addEventListener("click", () => setScenario("exercise"));
-document.getElementById("simDangerBtn").addEventListener("click", () => setScenario("danger"));
+// Display only: mark the last scenario button pressed until another scenario or reset.
+const SCENARIO_BUTTONS = ["simNormalBtn", "simExerciseBtn", "simDangerBtn", ...Object.keys(CONTEXT_SCENARIOS)];
+
+function markScenario(id) {
+  SCENARIO_BUTTONS.forEach((buttonId) => {
+    const button = document.getElementById(buttonId);
+    const selected = buttonId === id;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-pressed", selected ? "true" : "false");
+  });
+}
+
+document.getElementById("btnTriggerAlert").addEventListener("click", () => {
+  markScenario("simDangerBtn");
+  setScenario("danger");
+});
+document.getElementById("sideBtn").addEventListener("click", () => {
+  markScenario("simDangerBtn");
+  setScenario("danger");
+});
+document.getElementById("simNormalBtn").addEventListener("click", () => {
+  markScenario("simNormalBtn");
+  setScenario("rest");
+});
+document.getElementById("simExerciseBtn").addEventListener("click", () => {
+  markScenario("simExerciseBtn");
+  setScenario("exercise");
+});
+document.getElementById("simDangerBtn").addEventListener("click", () => {
+  markScenario("simDangerBtn");
+  setScenario("danger");
+});
 Object.entries(CONTEXT_SCENARIOS).forEach(([id, steps]) =>
-  document.getElementById(id).addEventListener("click", () => playSequence(steps)));
+  document.getElementById(id).addEventListener("click", () => {
+    markScenario(id);
+    playSequence(steps);
+  }));
 ["crownBtn", "simResetBtn"].forEach((id) =>
-  document.getElementById(id).addEventListener("click", resetAll));
+  document.getElementById(id).addEventListener("click", () => {
+    markScenario(null);
+    resetAll();
+  }));
 document.getElementById("btnEndCall").addEventListener("click", closeCase);
 
 document.getElementById("btnOpenProfile").addEventListener("click", () => showView("profile"));

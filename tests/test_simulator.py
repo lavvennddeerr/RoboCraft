@@ -334,6 +334,30 @@ class ContextScenarioTests(unittest.TestCase):
         self.assertGreaterEqual(checked, 20 + 60)  # 30 s + 30 s quietly
         self.assertLessEqual(checked, 20 + 70)
 
+    # The demo button "light movement, pulse settles by itself": over the limit for about 40 s.
+    SETTLE = [(20, 72, 0.07), (40, 130, 0.07), (60, 85, 0.07)]
+
+    def test_a_pulse_that_settles_during_the_quiet_window_is_never_checked(self):
+        checked, snapshot, runtime = self.play(self.SETTLE)
+        self.assertIsNone(checked)  # the wearer was never asked
+        self.assertEqual(snapshot["phase"], "normal")
+        self.assertEqual(snapshot["context"]["facts"]["outside_by_bpm"], 0)  # it settled
+        used = snapshot["context"]["judgement_facts"]
+        self.assertEqual(used["state"], "light_movement")
+        self.assertEqual(snapshot["context"]["judgement"]["verdict"], "watch_quietly")
+        self.assertEqual(runtime.sms.sent, [])  # no contact was alerted
+
+    def test_the_settle_demo_still_checks_at_30_s_when_the_model_says_check_now(self):
+        checked, snapshot, _ = self.play(self.SETTLE, ContextAssistant("check_now"))
+        self.assertIsNotNone(checked)
+        self.assertLessEqual(checked, 20 + 40)
+        self.assertEqual(snapshot["context"]["judgement"]["verdict"], "check_now")
+
+    def test_the_settle_demo_without_the_model_checks_at_30_s(self):
+        checked, _, _ = self.play(self.SETTLE, TriageAssistant(LLMConfig()))
+        self.assertIsNotNone(checked)
+        self.assertLessEqual(checked, 20 + 40)
+
     def test_without_the_model_the_check_comes_at_30_s(self):
         checked, snapshot, runtime = self.play([(20, 72, 0.01), (120, 130, 0.07)], TriageAssistant(LLMConfig()))
         self.assertIsNone(runtime.detector.judge)

@@ -159,7 +159,9 @@ class LLMPlanner:
             or not all(isinstance(step, str) and step in ACTIONS and step != "stop" for step in plan)
         ):
             self.problems.append("proposed plan was missing or invalid; fixed plan shown")
+            self._report(False, "proposed plan was missing or invalid")
             return None
+        self._report(True)
         return list(dict.fromkeys(plan))  # each step once, in the model's order
 
     def choose(self, state: CaseState, decisions_so_far: int) -> Choice:
@@ -180,7 +182,9 @@ class LLMPlanner:
         if not isinstance(action, str) or action not in allowed:
             problem = "no answer" if answer is None else f"action {str(action)[:30]!r} not allowed now"
             self.problems.append(problem)
+            self._report(False, problem)
             return Choice(fixed_next(state), "fixed", f"LLM fallback: {problem}")
+        self._report(True)
         text = " ".join(reason.split())[:MAX_REASON] if isinstance(reason, str) else ""
         return Choice(action, "llm", text or "no reason given")
 
@@ -189,6 +193,13 @@ class LLMPlanner:
             return self.assistant.ask_json(system, json.dumps(facts))
         except Exception:  # a broken planner must never stop the emergency plan
             return None
+
+    def _report(self, used_model: bool, problem: str | None = None) -> None:
+        """Tell the assistant how the planner job went, for the per-job status."""
+        report = getattr(self.assistant, "report_job", None)
+        if callable(report):
+            warning = None if used_model else f"local LLM planner answer rejected ({problem}); fixed plan used"
+            report("planner", used_model, warning)
 
 
 def make_planner(assistant, mode: str = "") -> FixedPlanner | LLMPlanner:

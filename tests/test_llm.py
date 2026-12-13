@@ -112,7 +112,9 @@ class TriageAssistantTests(unittest.TestCase):
         self.assertEqual(
             requests[0][1]["generationConfig"]["responseMimeType"], "application/json"
         )
-        self.assertIn("31.95", requests[0][1]["contents"][0]["parts"][0]["text"])
+        sent = requests[0][1]["contents"][0]["parts"][0]["text"]
+        self.assertFalse(any(char.isdigit() for char in sent), sent)  # labels only, no numbers
+        self.assertIn("31.95000, 35.91000", result.text)  # code adds the location itself
 
     def test_symptom_response_always_escalates_without_model_call(self):
         calls = []
@@ -157,6 +159,93 @@ class TriageAssistantTests(unittest.TestCase):
         self.assertFalse(assistant.status()["enabled"])
         self.assertEqual(assistant.status()["mode"], "deterministic fallback")
 
+    def test_rejected_text_is_corrected_once_and_placeholders_are_filled_by_code(self):
+        requests = []
+        answers = [
+            {"message": "Your heart rate is 152 BPM, are you okay?"},  # digits: rejected
+            {"message": "Your pulse is {pulse}; how are you feeling?"},
+        ]
+
+        def transport(_url, payload, _headers, _timeout):
+            requests.append(payload)
+            return openai_reply(answers[len(requests) - 1])
+
+        assistant = TriageAssistant(config(), transport)
+        result = assistant.contextualize_alert(ALERT)
+
+        self.assertEqual(result.source, "local model")
+        self.assertTrue(result.text.startswith("Your pulse is 152 BPM; how are you feeling?"))
+        self.assertEqual(len(requests), 2)
+        correction = requests[1]["messages"]
+        self.assertEqual(correction[2]["role"], "assistant")  # the rejected answer ...
+        self.assertIn("contains digits", correction[3]["content"])  # ... and why
+        self.assertFalse(any(char.isdigit() for char in correction[1]["content"]))
+        self.assertEqual(
+            assistant.status()["jobs"]["checkin"],
+            {"mode": "local model", "warning": None, "retried": True},
+        )
+
+    def test_text_rejected_twice_uses_the_template_without_retrying_again(self):
+        requests = []
+
+        def transport(_url, payload, _headers, _timeout):
+            requests.append(payload)
+            return openai_reply({"summary": "Patient at 152 BPM."})
+
+        assistant = TriageAssistant(config(), transport)
+        result = assistant.briefing(ALERT, LOCATION, HOSPITAL, "contacts")
+
+        self.assertEqual(result.source, "fallback")
+        self.assertIn("contains digits", result.warning)
+        self.assertEqual(len(requests), 2)  # the first answer and one correction, no more
+        self.assertTrue(result.text.startswith("TEST ONLY — Possible resting heart-rate alert"))
+
+    def test_unknown_placeholder_and_forbidden_terms_are_still_rejected(self):
+        for text, problem in (
+            ("Your {oxygen} level is shown.", "unknown placeholder"),
+            ("This could be an arrhythmia.", "forbidden medical term"),
+            ("x" * 241, "too long"),
+        ):
+            with self.subTest(text=text[:30]):
+                value, reason = TriageAssistant._check_text(
+                    {"message": text}, "message", 240, ("pulse", "range", "duration")
+                )
+                self.assertIsNone(value)
+                self.assertIn(problem, reason)
+
+    def test_a_rejected_sentence_does_not_mark_the_whole_model_as_fallback(self):
+        def transport(_url, payload, _headers, _timeout):
+            return openai_reply({"message": "Heart rate 152.", "summary": "Rate 152."})
+
+        assistant = TriageAssistant(config(), transport)
+        assistant.contextualize_alert(ALERT)
+        assistant.report_job("planner", True)
+        status = assistant.status()
+
+        self.assertTrue(status["enabled"])  # the model answers; only that job fell back
+        self.assertEqual(status["mode"], "local model")
+        self.assertIsNone(status["warning"])
+        self.assertEqual(status["jobs"]["checkin"]["mode"], "fallback")
+        self.assertIn("contains digits", status["jobs"]["checkin"]["warning"])
+        self.assertEqual(status["jobs"]["planner"]["mode"], "local model")
+
+    def test_planner_and_context_judge_report_their_own_status(self):
+        from ai_agent.context import judge_with_llm
+        from ai_agent.planner import CaseState, LLMPlanner
+        from tests.test_context import facts
+
+        assistant = TriageAssistant(config(), lambda *_args: openai_reply({"action": "dance"}))
+        LLMPlanner(assistant).choose(
+            CaseState(wearer="help", contacts_configured=True), 0
+        )
+        judge_with_llm(facts(), assistant)
+        jobs = assistant.status()["jobs"]
+
+        self.assertEqual(jobs["planner"]["mode"], "fallback")
+        self.assertIn("not allowed now", jobs["planner"]["warning"])
+        self.assertEqual(jobs["context_judge"]["mode"], "fallback")
+        self.assertTrue(assistant.status()["enabled"])  # the model did answer
+
     def test_briefing_includes_coordinates_hospital_and_heart_rate_timeline(self):
         requests = []
 
@@ -168,11 +257,18 @@ class TriageAssistantTests(unittest.TestCase):
         result = assistant.briefing(
             ALERT, LOCATION, HOSPITAL, "approval", wearer_status="requested help"
         )
-        prompt = json.loads(requests[0]["messages"][1]["content"])
+        sent = requests[0]["messages"][1]["content"]
+        prompt = json.loads(sent)
 
-        self.assertEqual(prompt["location"]["source"], "browser_gps")
-        self.assertEqual(prompt["nearest_hospital"], "Test Hospital, 1.00 km away")
-        self.assertEqual(prompt["trend_bpm"], list(ALERT.trend_bpm))
+        # The model gets labels only: no numbers, coordinates or hospital name ...
+        self.assertFalse(any(char.isdigit() for char in sent), sent)
+        self.assertNotIn("Test Hospital", sent)
+        self.assertEqual(
+            (prompt["pulse"], prompt["trend"], prompt["nearest_hospital_found"]),
+            ("above the safe range", "rising", True),
+        )
+        # ... and code adds every checked value to the message.
+        self.assertIn("A persistent resting alert needs review.", result.text)
         self.assertIn("31.95000, 35.91000", result.text)
         self.assertIn("Test Hospital", result.text)
         self.assertIn("82 → 91 → 112 → 140 → 152", result.text)

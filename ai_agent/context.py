@@ -245,6 +245,7 @@ def judge_with_llm(facts: ContextFacts, assistant) -> Judgement:
     except Exception:
         answer = None
     if not isinstance(answer, dict):
+        _report(assistant, False, "no valid answer")
         return Judgement(facts.state, "check_now", "LLM fallback: no valid answer", "fallback")
     state, verdict, reason = answer.get("state"), answer.get("verdict"), answer.get("reason")
     explained_by = answer.get("explained_by")
@@ -252,8 +253,18 @@ def judge_with_llm(facts: ContextFacts, assistant) -> Judgement:
         state not in STATES or verdict not in VERDICTS or explained_by not in EXPLANATIONS
         or not isinstance(reason, str) or not reason.strip()
     ):
+        _report(assistant, False, "invalid answer")
         return Judgement(facts.state, "check_now", "LLM fallback: invalid answer", "fallback")
+    _report(assistant, True)
     return Judgement(state, verdict, _short(reason), "llm", explained_by)
+
+
+def _report(assistant, used_model: bool, problem: str | None = None) -> None:
+    """Tell the assistant how the context-judge job went, for the per-job status."""
+    report = getattr(assistant, "report_job", None)
+    if callable(report):
+        warning = None if used_model else f"local LLM context_judge {problem}; check now used"
+        report("context_judge", used_model, warning)
 
 
 def _short(text: str) -> str:
