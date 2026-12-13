@@ -5,6 +5,7 @@ Needs Ollama running with the model from .env, for example:
 """
 import os
 import unittest
+from dataclasses import replace
 
 from ai_agent.context import final_judgement, judge_with_llm
 from ai_agent.llm import TriageAssistant
@@ -55,6 +56,25 @@ class RealModelTypedReplyTests(unittest.TestCase):
                 self.assertEqual(judgement.state, situation.state, judgement)
                 self.assertIn(judgement.verdict, ("watch_quietly", "check_now"))
                 self.assertIn(judgement.explained_by, ("light_movement", "signal_doubt", "nothing"))
+
+    def test_wording_from_the_real_model_passes_the_checks_or_uses_the_template(self):
+        from ai_agent.models import Hospital, Location
+
+        for alert in (ALERT, replace(ALERT, hr_bpm=36, safe_range=(40, 120), baseline_kind="normal",
+                                     trend_bpm=(52, 45, 40, 36))):
+            with self.subTest(hr=alert.hr_bpm):
+                checkin = self.assistant.contextualize_alert(alert)
+                briefing = self.assistant.briefing(
+                    alert, Location(31.95, 35.91, "browser_gps"), Hospital("H", 31.96, 35.92, 1.0), "contacts"
+                )
+                for result, job in ((checkin, "checkin"), (briefing, "briefing")):
+                    status = self.assistant.status()
+                    self.assertTrue(status["enabled"], status)  # a rejected sentence is not "model off"
+                    self.assertEqual(result.source, status["jobs"][job]["mode"])
+                    if result.source == "local model":
+                        sentence = result.text.split("\n")[0].removeprefix("TEST ONLY — ")
+                        model_part = sentence.split(" Heart rate ")[0]
+                        self.assertIsNone(self.assistant._wording_problem(model_part, ""), sentence)
 
     def test_code_still_overrides_the_real_model(self):
         for situation in (facts(outside_by_bpm=25), facts(rising_bpm_per_min=15), facts(episodes_last_hour=3)):

@@ -249,7 +249,22 @@ address that is not `127.0.0.1`/`localhost`, so health data and location never l
 
 A graphics card is optional: `qwen2.5:3b` answers in about half a second on a 6 GB GPU and usually in a
 few seconds on a CPU with 8 GB of RAM. If the model is slow, stopped or missing, every step falls back to
-the fixed plan and built-in rules, and the page says `LLM fallback active`.
+the fixed plan and built-in rules, and the page shows the reason (for example
+`local LLM unavailable (TimeoutError)`).
+
+Each job has its own status (check-in, reply, briefing, planner, context judge). If the model answers
+but one job's answer is rejected, only that job uses its template, and the bar says, for example,
+`local LLM enabled (template used for: briefing)`.
+
+**How the model's wording is kept safe.** The check-in and the briefing get the alert as words only
+(for example "above the safe range", "rising"), never numbers, coordinates or names. The model may
+write a placeholder (`{pulse}`, `{range}`, `{duration}`) and code puts the checked value in. Code
+rejects a sentence with digits, too long, with a forbidden medical term, an unknown placeholder,
+advice or urgency words (doctor, urgent, emergency, patient, …), or that puts the pulse on the wrong
+side of the range. A rejected sentence is sent back once with the reason; if the second answer also
+fails, the template is used. Measured on 8 varied alerts with `qwen2.5:3b`: check-in 0/8 and briefing
+1/8 still use the template (before this change: 6/8 and 7/8, mostly for echoing numbers). Passing the
+checks does not prove a sentence is perfect: one check-in called a falling pulse "stable".
 
 ### Configure (optional)
 
@@ -318,7 +333,7 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 | محاكاة نبض خطر (on the watch) or the side (SOS) button | Same as the row above | Same as the row above |
 | إعادة ضبط | Back to normal mode and resting data | |
 
-**Reading the situation** (the six buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
+**Reading the situation** (the seven buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
 الحالة** next to the watch shows the facts the code computes now and, when an episode reaches the
 check, what decided it: the LLM, the code rules (قواعد الكود), or the safe fallback (بديل آمن).
 Times are from the moment the pulse goes outside the limits.
@@ -326,6 +341,7 @@ Times are from the moment the pulse goes outside the limits.
 | Button | What it generates | Expected result |
 |---|---|---|
 | حركة خفيفة ونبض فوق الحد قليلاً | 127–133 BPM, light arm movement (under the 0.10 g "moving" line) | The LLM decides. In 10 runs with `qwen2.5:3b`: "watch quietly" (light movement explains it) 8 times, check at 60 s; "check now" twice, when a few windows were unclear, check at 30 s. Without the LLM: check at 30 s |
+| حركة خفيفة ونبض يعود وحده (عرض) | The same light movement and 127–133 BPM for 40 s, then the pulse settles back near rest (still light movement). Over the limit for about 34–40 s | Demo of the quiet window. If the LLM says "watch quietly", the pulse is back before the check is due (60 s), so the wearer is never asked and no contact is told. In 10 runs with `qwen2.5:3b`: undisturbed 9 times; once the model said "check now" (some signal doubt) and the wearer was asked at 30 s. Without the LLM, or if it says "check now": check at 30 s. The safety rules are the same as for every scenario |
 | تمرين ثم تعافٍ طبيعي | 1 min of hard exercise, then rest | No check; the panel shows the pulse coming down as expected |
 | تمرين ثم نبض لا ينخفض | 1 min of hard exercise, then the pulse stays at about 145–150 at rest | Code rule "not coming down after exercise": check 1 min after exercise stops, plus 30 s |
 | نبض يرتفع بسرعة أثناء السكون | Still; from about 100 BPM rising 18–25 BPM per minute | Code rule "rising fast at rest": check at 30 s, never watched quietly |
