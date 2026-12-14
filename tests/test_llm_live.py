@@ -51,18 +51,23 @@ class RealModelTypedReplyTests(unittest.TestCase):
                 self.assertIsNone(result.warning, result)  # the model really answered
 
     def test_the_model_reads_the_situation_and_answers_validly(self):
+        mild = ("worsening", "steady")  # a little over at rest: "is it getting worse?"
         cases = (
-            facts(state="light_movement", outside_by_bpm=10, rising_bpm_per_min=1),
-            facts(state="still", outside_by_bpm=8, signal_doubt="high", unclear_share=0.4),
-            facts(state="still", outside_by_bpm=12, rising_bpm_per_min=2),
+            (facts(state="light_movement", outside_by_bpm=10, rising_bpm_per_min=None,
+                   change_in_episode_bpm=1, seconds_outside=40), mild),
+            (facts(state="still", outside_by_bpm=8, signal_doubt="high", unclear_share=0.4), mild),
+            (facts(state="still", outside_by_bpm=12, rising_bpm_per_min=7, change_in_episode_bpm=10,
+                   seconds_outside=60), mild),
+            (facts(state="exercise", hr_bpm=190.0, limits=(50.0, 180.0), outside_by_bpm=10,
+                   signal_doubt="high", unclear_share=0.4), ("light_movement", "signal_doubt", "nothing")),
         )
-        for situation in cases:
+        for situation, explanations in cases:
             with self.subTest(state=situation.state, doubt=situation.signal_doubt):
                 judgement = judge_with_llm(situation, self.assistant)
                 self.assertEqual(judgement.source, "llm", judgement)  # a valid answer, not a fallback
                 self.assertEqual(judgement.state, situation.state, judgement)
                 self.assertIn(judgement.verdict, ("watch_quietly", "check_now"))
-                self.assertIn(judgement.explained_by, ("light_movement", "signal_doubt", "nothing"))
+                self.assertIn(judgement.explained_by, explanations)
 
     def test_wording_from_the_real_model_passes_the_checks_or_uses_the_template(self):
         from ai_agent.models import Hospital, Location

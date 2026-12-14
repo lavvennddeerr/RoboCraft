@@ -280,6 +280,9 @@ class ContextAssistant:
     def ask_json(self, system, prompt):
         self.prompts.append(prompt)
         facts = json.loads(prompt)
+        if "getting worse" in system:  # the silent-watch question (a little over, at rest)
+            explained = "worsening" if self.verdict == "check_now" else "steady"
+            return {"state": facts["state"], "explained_by": explained, "verdict": self.verdict, "reason": "test"}
         explained = (
             "light_movement" if facts["state"] == "light_movement"
             else "signal_doubt" if facts["signal_doubt"] != "none" else "nothing"
@@ -323,16 +326,16 @@ class ContextScenarioTests(unittest.TestCase):
                         return None, snapshot, runtime
             return None, snapshot, runtime
 
-    def test_light_movement_can_be_watched_quietly_for_30_s_more(self):
-        checked, snapshot, _ = self.play([(20, 72, 0.01), (120, 130, 0.07)])
+    def test_a_little_over_at_rest_is_watched_silently_for_2_minutes_then_asked_once(self):
+        checked, snapshot, runtime = self.play([(20, 72, 0.01), (180, 130, 0.07)])
         facts, judgement = snapshot["context"]["facts"], snapshot["context"]["judgement"]
         self.assertEqual(facts["state"], "light_movement")
-        used = snapshot["context"]["judgement_facts"]
-        self.assertEqual(used["state"], "light_movement")
-        self.assertIsNone(used["rising_bpm_per_min"])  # light movement: not "rising while still"
-        self.assertEqual((judgement["verdict"], judgement["source"]), ("watch_quietly", "llm"))
-        self.assertGreaterEqual(checked, 20 + 60)  # 30 s + 30 s quietly
-        self.assertLessEqual(checked, 20 + 70)
+        self.assertIsNone(facts["rising_bpm_per_min"])  # light movement: not "rising while still"
+        self.assertEqual((judgement["verdict"], judgement["source"]), ("check_now", "code rule"))
+        self.assertIn("silent watching", judgement["reason"])
+        self.assertGreaterEqual(checked, 20 + 116)  # 120 s from the first reading over the limit
+        self.assertLessEqual(checked, 20 + 130)
+        self.assertEqual(runtime.sms.sent, [])  # only the wearer is asked at this point
 
     # The demo button "light movement, pulse settles by itself": over the limit for about 40 s.
     SETTLE = [(20, 72, 0.07), (40, 130, 0.07), (60, 85, 0.07)]
@@ -347,22 +350,40 @@ class ContextScenarioTests(unittest.TestCase):
         self.assertEqual(snapshot["context"]["judgement"]["verdict"], "watch_quietly")
         self.assertEqual(runtime.sms.sent, [])  # no contact was alerted
 
-    def test_the_settle_demo_still_checks_at_30_s_when_the_model_says_check_now(self):
+    def test_a_model_that_says_check_now_without_worsening_does_not_ask(self):
         checked, snapshot, _ = self.play(self.SETTLE, ContextAssistant("check_now"))
-        self.assertIsNotNone(checked)
-        self.assertLessEqual(checked, 20 + 40)
-        self.assertEqual(snapshot["context"]["judgement"]["verdict"], "check_now")
+        self.assertIsNone(checked)
+        self.assertEqual(snapshot["phase"], "normal")
 
-    def test_the_settle_demo_without_the_model_checks_at_30_s(self):
-        checked, _, _ = self.play(self.SETTLE, TriageAssistant(LLMConfig()))
-        self.assertIsNotNone(checked)
-        self.assertLessEqual(checked, 20 + 40)
+    def test_the_settle_demo_without_the_model_is_never_checked(self):
+        checked, snapshot, _ = self.play(self.SETTLE, TriageAssistant(LLMConfig()))
+        self.assertIsNone(checked)
+        self.assertEqual(snapshot["phase"], "normal")
 
-    def test_without_the_model_the_check_comes_at_30_s(self):
-        checked, snapshot, runtime = self.play([(20, 72, 0.01), (120, 130, 0.07)], TriageAssistant(LLMConfig()))
+    def test_without_the_model_the_check_comes_after_the_silent_watch(self):
+        checked, snapshot, runtime = self.play([(20, 72, 0.01), (180, 130, 0.07)], TriageAssistant(LLMConfig()))
         self.assertIsNone(runtime.detector.judge)
         self.assertEqual(snapshot["context"]["judge"], "code")
-        self.assertLessEqual(checked, 20 + 40)
+        self.assertGreaterEqual(checked, 20 + 116)
+        self.assertLessEqual(checked, 20 + 130)
+
+    # Still, a little over and slowly climbing (7 BPM a minute: below the forced 10).
+    CLIMBING = [(240, lambda t: 115 + 7 * t / 60, 0.01)]  # with noise: over 120 from about 25 s
+
+    def test_getting_worse_during_the_silent_watch_is_asked_earlier(self):
+        checked, snapshot, _ = self.play(self.CLIMBING, ContextAssistant("check_now"))
+        judgement = snapshot["context"]["judgement"]
+        self.assertEqual((judgement["verdict"], judgement["source"], judgement["explained_by"]),
+                         ("check_now", "llm", "worsening"))
+        self.assertIn("getting worse", judgement["reason"])
+        self.assertLess(snapshot["context"]["facts"]["seconds_outside"], 100)  # long before 120 s
+        self.assertLess(checked, 120)
+
+    def test_climbing_without_the_model_waits_for_the_end_of_the_watch(self):
+        checked, snapshot, _ = self.play(self.CLIMBING, TriageAssistant(LLMConfig()))
+        self.assertGreaterEqual(snapshot["context"]["facts"]["seconds_outside"], 120)
+        self.assertGreaterEqual(checked, 120)
+        self.assertIn("silent watching", snapshot["context"]["judgement"]["reason"])
 
     def test_normal_recovery_after_exercise_is_never_checked(self):
         cooling = lambda t: max(75, 150 - (t - 60) * 1.2)  # noqa: E731 - drops ~70 BPM in a minute
@@ -385,11 +406,11 @@ class ContextScenarioTests(unittest.TestCase):
         self.assertLessEqual(checked, first_abnormal + 40)
 
     def test_a_loose_strap_gives_signal_doubt(self):
-        steps = [(20, 72, 0.01)] + [(4, 130, 0.01), (2, 0, 0.01)] * 20
+        steps = [(20, 72, 0.01)] + [(4, 130, 0.01), (2, 0, 0.01)] * 40
         checked, snapshot, _ = self.play(steps)
         self.assertIn(snapshot["context"]["facts"]["signal_doubt"], ("some", "high"))
-        self.assertEqual(snapshot["context"]["judgement"]["verdict"], "watch_quietly")
-        self.assertIsNotNone(checked)
+        self.assertIsNotNone(checked)  # asked once, at the end of the silent watch
+        self.assertIn("silent watching", snapshot["context"]["judgement"]["reason"])
 
     def test_repeated_episodes_are_checked_by_code(self):
         spikes = [(10, 130, 0.01), (26, 72, 0.01)] * 3
@@ -437,3 +458,60 @@ class ContextScenarioTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuietMonitoringTests(unittest.TestCase):
+    """Times the wearer is deliberately not asked are logged only: console, page, monitoring.jsonl."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.estimator = HeartRateEstimator()
+
+    def feed(self, runtime, steps):
+        start, t = datetime.now(timezone.utc), 0
+        for seconds, bpm, movement in steps:
+            for _ in range(0, seconds, 2):
+                runtime.process_window(
+                    make_window(bpm, movement, seed=t, timestamp=(start + timedelta(seconds=t)).isoformat())
+                )
+                t += 2
+        return runtime.snapshot()
+
+    def runtime(self, folder, **settings):
+        return SimulatorRuntime(
+            settings=Settings(countdown_seconds=300, wearer_name="Huda", **settings), estimator=self.estimator,
+            finder=FixedFinder(), sms=DryRunSmsSender(), caller=DryRunCaller(),
+            log_path=Path(folder) / "cases.jsonl", assistant=TriageAssistant(LLMConfig()),
+        )
+
+    def test_exercise_and_a_settled_pulse_are_logged_once_each_and_never_asked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = self.runtime(folder)
+            snapshot = self.feed(runtime, [(20, 72, 0.01), (90, 150, 0.6), (240, 80, 0.01),
+                                           (40, 130, 0.01), (60, 80, 0.01)])
+            self.assertEqual(snapshot["phase"], "normal")  # never asked
+            events = [entry["event"] for entry in snapshot["context"]["quiet_log"]]
+            self.assertEqual(events, ["moving", "recovering", "watching_silently", "back_in_range"])
+            written = [json.loads(line) for line in (Path(folder) / "monitoring.jsonl").read_text().splitlines()]
+            self.assertEqual([entry["event"] for entry in written], events)
+            self.assertEqual(set(written[0]), {"time", "event", "note", "hr_bpm"})
+            self.assertNotIn("Huda", (Path(folder) / "monitoring.jsonl").read_text())
+            runtime.reset()
+            self.assertEqual(runtime.snapshot()["context"]["quiet_log"], [])
+
+    def test_the_setting_reaches_the_detector(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(self.runtime(folder).detector.config.mild_watch_seconds, 120)
+            runtime = self.runtime(folder, mild_watch_seconds=40)
+            self.assertEqual(runtime.detector.config.mild_watch_seconds, 40)
+            snapshot = self.feed(runtime, [(20, 72, 0.01), (60, 130, 0.01)])
+            self.assertEqual(snapshot["phase"], "wearer_check")
+            self.assertEqual(snapshot["prompt"], "Abnormal heart rate. Alerting your contact unless you tap I'm OK.")
+
+    def test_the_page_has_an_im_ok_button(self):
+        page = Path(__file__).resolve().parents[1] / "smartwatch_simulator"
+        html = (page / "index.html").read_text(encoding="utf-8")
+        script = (page / "script.js").read_text(encoding="utf-8")
+        for button in ("btnImOk", "btnNeedHelp", "btnCancelExercise", "btnCancelFalse"):
+            self.assertIn(f'id="{button}"', html)
+        self.assertIn('answerWearer({ kind: "dismiss", reason: "fine" }, "home")', script)

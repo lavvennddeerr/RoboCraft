@@ -60,6 +60,10 @@ from ai_agent.tools import (
 LOG_PATH = Path(__file__).resolve().parents[1] / "logs" / "cases.jsonl"
 
 
+# The one question the wearer is asked (at most once per episode).
+CHECK_IN_TEXT = "Abnormal heart rate. Alerting your contact unless you tap I'm OK."
+
+
 class Outcome(str, Enum):
     DISMISSED = "dismissed"
     HOSPITAL_CALLED = "hospital_called"
@@ -216,10 +220,9 @@ class EmergencyAgent:
                 pass
 
     def _ask_wearer(self, alert: AlertInfo, case: "_Case", steps, note) -> None:
-        check_in = self._compose(
-            lambda: self.assistant.contextualize_alert(alert).text,
-            lambda: f"Possible emergency: {alert.describe()}. Cancel if you are fine.",
-        )
+        # One fixed, short question: the wearer is asked at most once per episode, so it says
+        # plainly what happens next. The details (pulse, range) are on the watch screen.
+        check_in = CHECK_IN_TEXT
         ok, response = self._safely(
             lambda: self.interaction.ask_wearer(
                 check_in, case.settings.countdown_seconds

@@ -35,7 +35,14 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
-from ai_agent.context import ContextFacts, ContextTracker, Judgement, final_judgement
+from ai_agent.context import (
+    ContextFacts,
+    ContextTracker,
+    Judgement,
+    final_judgement,
+    is_mild_at_rest,
+    mild_judgement,
+)
 from ai_agent.models import PatientProfile
 from data_processing.features import features_from_window
 from data_processing.signal_quality import QualityLimits, assess, inputs_from_features
@@ -80,6 +87,12 @@ class DetectorConfig:
     # check by at most hold_seconds (one more persist period).
     ask_ahead_seconds: float = 6.0
     hold_seconds: float = 30.0
+    # A pulse only a little above the RESTING limit (no forced-check rule) is watched silently
+    # for up to this long from the start of the episode, and the wearer is asked once only if it
+    # is still high. The judge is asked again every mild_recheck_seconds and may ask earlier only
+    # when code confirms it is getting worse. At or below persist_seconds: no silent watch.
+    mild_watch_seconds: float = 120.0
+    mild_recheck_seconds: float = 20.0
     # How long the pulse must stay abnormal. 30 s keeps a demo short. Apple's own watch example
     # waits until the wearer has been inactive for 10 minutes, which is far fewer false alarms.
     persist_seconds: float = 30.0
@@ -102,7 +115,7 @@ class DetectorConfig:
         for name in (
             "persist_seconds", "gap_seconds", "signal_lost_seconds", "cooldown_seconds",
             "snooze_break_bpm", "recovery_seconds", "min_exercise_seconds",
-            "ask_ahead_seconds", "hold_seconds",
+            "ask_ahead_seconds", "hold_seconds", "mild_watch_seconds", "mild_recheck_seconds",
         ):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")
@@ -313,6 +326,12 @@ class EmergencyDetector:
 
         seconds = (reading.time - self._since).total_seconds()
         persist_seconds = self.active_persist_seconds()
+        if (
+            activity == "rest"
+            and self.config.mild_watch_seconds > persist_seconds
+            and is_mild_at_rest(self.facts)
+        ):
+            return self._watch_silently(hr, seconds, persist_seconds, activity)
         hold = False
         if seconds >= persist_seconds - self.config.ask_ahead_seconds:
             hold = self._watch_quietly()
@@ -322,6 +341,39 @@ class EmergencyDetector:
             self._open = True
             return self._decision("alert", "persistent_abnormal_hr", hr, seconds, activity)
         return self._decision("watching", "abnormal_hr", hr, seconds, activity)
+
+    def _watch_silently(self, hr: float, seconds: float, persist_seconds: float, activity: str) -> Decision:
+        """A little above the resting limit: do not ask yet. The judge is asked again every
+        mild_recheck_seconds; its "check now" counts only when code confirms the pulse is getting
+        worse. Still high after mild_watch_seconds: ask once. Back in range: never asked."""
+        facts = self.facts
+        answer = None
+        first_ask = max(0.0, persist_seconds - self.config.ask_ahead_seconds)
+        if self.judge is not None and seconds >= first_ask:
+            step = self.config.mild_recheck_seconds
+            round_number = int((seconds - first_ask) // step) if step > 0 else 0
+            try:
+                answer = self.judge(facts, (self._since, round_number))
+            except Exception:
+                answer = None  # a broken judge never makes the watch ask early
+        decided = mild_judgement(facts, answer)
+        if decided is not None:
+            self._record(decided, facts)
+        if seconds >= persist_seconds and decided is not None and decided.verdict == "check_now":
+            self._open = True
+            return self._decision("alert", "persistent_abnormal_hr", hr, seconds, activity)
+        if seconds >= self.config.mild_watch_seconds:
+            self._record(
+                Judgement(
+                    facts.state, "check_now",
+                    f"still above the limit after {self.config.mild_watch_seconds:.0f} s of silent watching",
+                    "code rule",
+                ),
+                facts,
+            )
+            self._open = True
+            return self._decision("alert", "persistent_abnormal_hr", hr, seconds, activity)
+        return self._decision("watching", "watching_silently", hr, seconds, activity)
 
     def _watch_quietly(self) -> bool:
         """Ask the judge about this episode; True when it may still be watched quietly.

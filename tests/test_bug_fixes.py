@@ -177,6 +177,15 @@ class BlankSettingsTests(unittest.TestCase):
         )
         self.assertEqual(settings, settings_from_env({}))
 
+    def test_the_silent_watch_length_is_a_setting(self):
+        self.assertEqual(settings_from_env({}).mild_watch_seconds, 120)
+        self.assertEqual(settings_from_env({"MILD_WATCH_SECONDS": "90"}).mild_watch_seconds, 90)
+        self.assertEqual(settings_from_env({"MILD_WATCH_SECONDS": "0"}).mild_watch_seconds, 0)  # off
+        with self.assertRaises(ValueError):
+            settings_from_env({"MILD_WATCH_SECONDS": "-5"})
+        with self.assertRaises(ValueError):
+            settings_from_env({"MILD_WATCH_SECONDS": "601"})
+
     def test_bad_number_names_the_setting(self):
         with self.assertRaisesRegex(ValueError, "LOCATION_LAT"):
             settings_from_env({"LOCATION_LAT": "north"})

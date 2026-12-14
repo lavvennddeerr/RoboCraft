@@ -20,6 +20,7 @@ from tests.test_detector import (
 
 MILD_AT_REST = {"hr_bpm": 130, "movement_g": 0.01, "concentration": 0.5}  # 10 BPM over 120
 LIGHT = {"hr_bpm": 130, "movement_g": 0.05, "concentration": 0.5}
+OLD_HOLD = DetectorConfig(mild_watch_seconds=0)  # no silent watch: the 30 s check and LLM hold
 
 
 def facts(**changes):
@@ -151,7 +152,8 @@ class FactsTests(unittest.TestCase):
         self.assertEqual(
             set(data),
             {"state", "hr_bpm", "limits", "outside_by_bpm", "side", "recovery", "recovery_drop_bpm",
-             "rising_bpm_per_min", "signal_doubt", "unclear_share", "episodes_last_hour"},
+             "rising_bpm_per_min", "signal_doubt", "unclear_share", "episodes_last_hour",
+             "change_in_episode_bpm", "seconds_outside"},
         )
         json.dumps(data)  # can be sent to the local model as it is
 
@@ -196,22 +198,33 @@ class CodeRuleTests(unittest.TestCase):
 class LLMAnswerTests(unittest.TestCase):
     class Assistant:
         def __init__(self, answer=None, error=False):
-            self.answer, self.error, self.prompts = answer, error, []
+            self.answer, self.error, self.prompts, self.systems = answer, error, [], []
 
         def ask_json(self, system, prompt):
+            self.systems.append(system)
             self.prompts.append(prompt)
             if self.error:
                 raise RuntimeError("down")
             return self.answer
 
     def test_valid_answer(self):
-        assistant = self.Assistant({"state": "light_movement", "explained_by": "light_movement",
-                                    "verdict": "watch_quietly", "reason": "  just  walking "})
-        judgement = judge_with_llm(facts(state="light_movement"), assistant)
+        assistant = self.Assistant({"state": "recovery", "explained_by": "signal_doubt",
+                                    "verdict": "watch_quietly", "reason": "  strap  loose "})
+        judgement = judge_with_llm(facts(state="recovery", signal_doubt="high"), assistant)
         self.assertEqual(
-            judgement, Judgement("light_movement", "watch_quietly", "just walking", "llm", "light_movement")
+            judgement, Judgement("recovery", "watch_quietly", "strap loose", "llm", "signal_doubt")
         )
-        self.assertEqual(json.loads(assistant.prompts[0])["state"], "light_movement")
+        self.assertEqual(json.loads(assistant.prompts[0])["state"], "recovery")
+        self.assertNotIn("worsening", assistant.systems[0])
+
+    def test_a_mild_pulse_at_rest_gets_the_getting_worse_question(self):
+        assistant = self.Assistant({"state": "still", "explained_by": "steady",
+                                    "verdict": "watch_quietly", "reason": "steady"})
+        judgement = judge_with_llm(facts(), assistant)
+        self.assertEqual(judgement, Judgement("still", "watch_quietly", "steady", "llm", "steady"))
+        self.assertIn("getting worse", assistant.systems[0])
+        old_answer = {"state": "still", "explained_by": "nothing", "verdict": "watch_quietly", "reason": "x"}
+        self.assertEqual(judge_with_llm(facts(), self.Assistant(old_answer)).source, "fallback")
 
     def test_any_bad_answer_means_check_now(self):
         good = {"state": "still", "explained_by": "nothing", "verdict": "check_now", "reason": "x"}
@@ -225,7 +238,7 @@ class LLMAnswerTests(unittest.TestCase):
         self.assertEqual((crashed.verdict, crashed.source), ("check_now", "fallback"))
 
     def test_reason_is_kept_short(self):
-        assistant = self.Assistant({"state": "still", "explained_by": "nothing", "verdict": "check_now",
+        assistant = self.Assistant({"state": "still", "explained_by": "steady", "verdict": "check_now",
                                     "reason": "word " * 100})
         reason = judge_with_llm(facts(), assistant).reason
         self.assertLessEqual(len(reason), 160)
@@ -233,14 +246,15 @@ class LLMAnswerTests(unittest.TestCase):
 
 
 class WatchQuietlyTests(unittest.TestCase):
-    """The judge can delay the check by one more 30 s at most; code overrides it."""
+    """With the silent watch off (mild_watch_seconds=0, the old behaviour, still used for exercise
+    and recovery): the judge can delay the check by one more 30 s at most; code overrides it."""
 
     def test_without_a_judge_nothing_changes(self):
-        self.assertEqual(alert_times(run(EmergencyDetector(), [(90, MILD_AT_REST)])), [30])
+        self.assertEqual(alert_times(run(EmergencyDetector(OLD_HOLD), [(90, MILD_AT_REST)])), [30])
 
     def test_watch_quietly_delays_the_check_by_30_s_at_most(self):
         judge = Judge("watch_quietly")
-        results = run(EmergencyDetector(judge=judge), [(120, LIGHT)])
+        results = run(EmergencyDetector(OLD_HOLD, judge=judge), [(120, LIGHT)])
         self.assertEqual(alert_times(results), [60])
         self.assertEqual({d.reason for t, d in results if 30 <= t < 60}, {"watching_quietly"})
         self.assertEqual(judge.calls[0][0].state, "light_movement")
@@ -248,7 +262,7 @@ class WatchQuietlyTests(unittest.TestCase):
 
     def test_the_judge_is_asked_a_few_seconds_before_the_check(self):
         judge = Judge("check_now")
-        detector = EmergencyDetector(judge=judge)
+        detector = EmergencyDetector(OLD_HOLD, judge=judge)
         results = run(detector, [(90, MILD_AT_REST)])
         self.assertEqual(alert_times(results), [30])
         self.assertEqual(judge.calls[0][0].episodes_last_hour, 1)
@@ -257,18 +271,18 @@ class WatchQuietlyTests(unittest.TestCase):
         self.assertEqual(detector.judgement.source, "llm")
 
     def test_far_outside_the_limits_is_never_watched_quietly(self):
-        detector = EmergencyDetector(judge=Judge("watch_quietly"))
+        detector = EmergencyDetector(OLD_HOLD, judge=Judge("watch_quietly"))
         self.assertEqual(alert_times(run(detector, [(90, HIGH_AT_REST)])), [30])  # 150: 30 over
         self.assertEqual(detector.judgement.source, "code rule")
         self.assertIn("far outside", detector.judgement.reason)
 
     def test_a_still_wearer_with_a_clear_signal_is_not_watched_quietly(self):
-        detector = EmergencyDetector(judge=Judge("watch_quietly", explained_by="nothing"))
+        detector = EmergencyDetector(OLD_HOLD, judge=Judge("watch_quietly", explained_by="nothing"))
         self.assertEqual(alert_times(run(detector, [(90, MILD_AT_REST)])), [30])
         self.assertIn("explains", detector.judgement.reason)
 
     def test_getting_worse_while_watched_quietly_is_checked_at_once(self):
-        detector = EmergencyDetector(judge=Judge("watch_quietly"))
+        detector = EmergencyDetector(OLD_HOLD, judge=Judge("watch_quietly"))
         results = run(detector, [(40, LIGHT), (20, {**LIGHT, "hr_bpm": 150})])
         self.assertEqual(alert_times(results), [40])  # the first window at 150
 
@@ -277,14 +291,14 @@ class WatchQuietlyTests(unittest.TestCase):
         for parts in ([(90, LOW_AT_REST)], [(90, moving(45))], [(90, {**LIGHT, "hr_bpm": 36})]):
             with self.subTest(hr=parts[0][1]["hr_bpm"]):
                 judge = Judge("watch_quietly", explained_by="light_movement")
-                detector = EmergencyDetector(judge=judge)
+                detector = EmergencyDetector(OLD_HOLD, judge=judge)
                 self.assertEqual(alert_times(run(detector, parts)), [30])
                 self.assertEqual(judge.calls, [])  # the model is not even asked
                 self.assertIn("below the lower limit", detector.judgement.reason)
                 self.assertEqual(detector.judgement_facts.side, "below")
 
     def test_the_decision_keeps_the_facts_it_used(self):
-        detector = EmergencyDetector(judge=Judge("check_now"))
+        detector = EmergencyDetector(OLD_HOLD, judge=Judge("check_now"))
         run(detector, [(30, LIGHT)])
         used = detector.judgement_facts
         self.assertEqual(detector.judgement.source, "llm")
@@ -298,7 +312,7 @@ class WatchQuietlyTests(unittest.TestCase):
         # "watch quietly" is what decides, and what is shown.
         parts = [(24, LIGHT), (4, {**LIGHT, "hr_bpm": 150}), (60, LIGHT)]
         judge = Judge("watch_quietly")
-        detector = EmergencyDetector(judge=judge)
+        detector = EmergencyDetector(OLD_HOLD, judge=judge)
         results = run(detector, parts)
         self.assertEqual(judge.calls[0][0].outside_by_bpm, 30)  # asked ahead while the rule fired
         self.assertEqual(alert_times(results), [60])
@@ -307,7 +321,7 @@ class WatchQuietlyTests(unittest.TestCase):
 
     def test_rising_fast_at_rest_is_never_watched_quietly(self):
         ramp = [(2, resting(100 + 20 * i * 2 / 60)) for i in range(60)]  # 20 BPM per minute
-        detector = EmergencyDetector(judge=Judge("watch_quietly"))
+        detector = EmergencyDetector(OLD_HOLD, judge=Judge("watch_quietly"))
         results = run(detector, ramp)
         first_abnormal = next(t for t, d in results if d.status == "watching")
         self.assertEqual(alert_times(results), [first_abnormal + 30])
@@ -315,42 +329,125 @@ class WatchQuietlyTests(unittest.TestCase):
 
     def test_not_coming_down_after_exercise_is_never_watched_quietly(self):
         # 139 BPM: only 11 BPM below the exercise pulse, and 19 BPM over the resting range.
-        detector = EmergencyDetector(judge=Judge("watch_quietly", state="recovery"))
+        detector = EmergencyDetector(OLD_HOLD, judge=Judge("watch_quietly", state="recovery"))
         self.assertEqual(alert_times(run(detector, [(120, EXERCISE), (120, resting(139))])), [210])
         self.assertIn("not coming down", detector.judgement.reason)
 
     def test_repeated_episodes_are_never_watched_quietly(self):
         spikes = [(10, MILD_AT_REST), (30, REST)] * 2  # two short episodes, no alert
-        detector = EmergencyDetector(judge=Judge("watch_quietly"))
+        detector = EmergencyDetector(OLD_HOLD, judge=Judge("watch_quietly"))
         results = run(detector, [*spikes, (60, MILD_AT_REST)])
         self.assertEqual(alert_times(results), [80 + 30])
         self.assertIn("3 episodes", detector.judgement.reason)
 
     def test_a_model_that_misreads_the_state_is_overruled(self):
-        detector = EmergencyDetector(judge=Judge("watch_quietly", state="exercise"))
+        detector = EmergencyDetector(OLD_HOLD, judge=Judge("watch_quietly", state="exercise"))
         self.assertEqual(alert_times(run(detector, [(90, MILD_AT_REST)])), [30])
         self.assertEqual(detector.judgement.source, "code rule")
 
     def test_a_crashed_judge_means_check_now(self):
-        detector = EmergencyDetector(judge=Judge(error=True))
+        detector = EmergencyDetector(OLD_HOLD, judge=Judge(error=True))
         self.assertEqual(alert_times(run(detector, [(90, MILD_AT_REST)])), [30])
         self.assertEqual(detector.judgement.source, "fallback")
 
     def test_a_judge_that_never_answers_delays_by_30_s_at_most(self):
-        self.assertEqual(alert_times(run(EmergencyDetector(judge=Judge(None)), [(120, LIGHT)])), [60])
+        self.assertEqual(alert_times(run(EmergencyDetector(OLD_HOLD, judge=Judge(None)), [(120, LIGHT)])), [60])
 
     def test_light_movement_and_signal_doubt_reach_the_judge(self):
         judge = Judge("watch_quietly")
-        run(EmergencyDetector(judge=judge), [(90, LIGHT)])
+        run(EmergencyDetector(OLD_HOLD, judge=judge), [(90, LIGHT)])
         self.assertEqual(judge.calls[0][0].state, "light_movement")
         judge = Judge("watch_quietly")
         doubtful = [(4, MILD_AT_REST), (4, NO_PULSE)] * 6 + [(30, MILD_AT_REST)]
-        run(EmergencyDetector(judge=judge), doubtful)
+        run(EmergencyDetector(OLD_HOLD, judge=judge), doubtful)
         self.assertIn(judge.calls[0][0].signal_doubt, ("some", "high"))
 
     def test_hold_seconds_zero_means_no_delay(self):
-        config = DetectorConfig(hold_seconds=0)
+        config = DetectorConfig(hold_seconds=0, mild_watch_seconds=0)
         self.assertEqual(alert_times(run(EmergencyDetector(config, judge=Judge()), [(90, MILD_AT_REST)])), [30])
+
+
+class SilentWatchTests(unittest.TestCase):
+    """A little above the resting limit (no forced rule): watched silently, asked once at most."""
+
+    CLIMBING = [(2, resting(121 + 7 * i * 2 / 60)) for i in range(100)]  # 7 BPM a minute, still
+
+    def test_a_little_over_at_rest_is_asked_once_after_2_minutes(self):
+        results = run(EmergencyDetector(), [(240, MILD_AT_REST)])
+        self.assertEqual(alert_times(results), [120])
+        self.assertEqual({d.reason for t, d in results if t < 120}, {"watching_silently"})
+        self.assertEqual({d.status for t, d in results if t > 120}, {"alert_open"})  # asked once
+
+    def test_back_in_range_during_the_watch_is_never_asked(self):
+        for parts in ([(100, MILD_AT_REST), (120, REST)], [(100, LIGHT), (120, REST)]):
+            with self.subTest(movement=parts[0][1]["movement_g"]):
+                results = run(EmergencyDetector(judge=Judge("check_now")), parts)
+                self.assertEqual(alert_times(results), [])
+                self.assertEqual(results[-1][1].reason, "within_range")
+
+    def test_the_watch_length_is_a_setting(self):
+        self.assertEqual(alert_times(run(EmergencyDetector(DetectorConfig(mild_watch_seconds=60)),
+                                         [(120, MILD_AT_REST)])), [60])
+        with self.assertRaises(ValueError):
+            DetectorConfig(mild_watch_seconds=-1)
+
+    def test_the_judge_is_asked_again_during_the_watch(self):
+        judge = Judge("watch_quietly")
+        detector = EmergencyDetector(judge=judge)
+        self.assertEqual(alert_times(run(detector, [(22, MILD_AT_REST)])), [])
+        self.assertEqual(judge.calls, [])  # not asked before 24 s
+        results = run(detector, [(218, MILD_AT_REST)], offset=22)
+        self.assertEqual(alert_times(results), [120])
+        rounds = [episode[1] for _, episode in judge.calls]
+        self.assertEqual(sorted(set(rounds)), [0, 1, 2, 3, 4])  # from 24, 44, 64, 84, 104 s
+        self.assertIn("silent watching", detector.judgement.reason)
+
+    def test_check_now_without_worsening_keeps_watching(self):
+        detector = EmergencyDetector(judge=Judge("check_now", explained_by="worsening"))
+        results = run(detector, [(240, MILD_AT_REST)])
+        self.assertEqual(alert_times(results), [120])
+        self.assertIn("silent watching", detector.judgement.reason)
+
+    def test_getting_worse_and_the_model_says_check_now_is_asked_earlier(self):
+        detector = EmergencyDetector(judge=Judge("check_now", explained_by="worsening"))
+        alerts = alert_times(run(detector, self.CLIMBING))
+        self.assertEqual(len(alerts), 1)
+        self.assertLess(alerts[0], 120)
+        self.assertGreaterEqual(alerts[0], 30)  # never before the usual 30 s
+        self.assertEqual((detector.judgement.source, detector.judgement.explained_by), ("llm", "worsening"))
+        self.assertIn("getting worse", detector.judgement.reason)
+
+    def test_getting_worse_without_the_model_asking_waits_for_the_end(self):
+        for judge in (None, Judge("watch_quietly"), Judge(None), Judge(error=True)):
+            with self.subTest(judge=judge and (judge.verdict, judge.error)):
+                detector = EmergencyDetector(judge=judge)
+                self.assertEqual(alert_times(run(detector, self.CLIMBING)), [120])
+
+    def test_forced_cases_are_still_asked_at_30_s(self):
+        ramp = [(2, resting(100 + 20 * i * 2 / 60)) for i in range(60)]  # 20 BPM per minute
+        spikes = [(10, MILD_AT_REST), (30, REST)] * 2
+        cases = {
+            "far outside": ([(90, HIGH_AT_REST)], 30),
+            "below the lower limit": ([(90, LOW_AT_REST)], 30),
+            "3 episodes": ([*spikes, (60, MILD_AT_REST)], 80 + 30),
+            "not coming down": ([(120, EXERCISE), (120, resting(139))], 210),
+        }
+        for reason, (parts, expected) in cases.items():
+            with self.subTest(reason=reason):
+                detector = EmergencyDetector(judge=Judge("watch_quietly"))
+                self.assertEqual(alert_times(run(detector, parts)), [expected])
+                self.assertIn(reason, detector.judgement.reason)
+        detector = EmergencyDetector(judge=Judge("watch_quietly"))
+        results = run(detector, ramp)
+        first_abnormal = next(t for t, d in results if d.status == "watching")
+        self.assertEqual(alert_times(results), [first_abnormal + 30])
+        self.assertIn("rising fast", detector.judgement.reason)
+
+    def test_going_far_outside_during_the_watch_is_asked_at_once(self):
+        detector = EmergencyDetector(judge=Judge("watch_quietly"))
+        results = run(detector, [(60, MILD_AT_REST), (20, HIGH_AT_REST)])
+        self.assertEqual(alert_times(results), [60])
+        self.assertIn("far outside", detector.judgement.reason)
 
 
 class BackgroundJudgeTests(unittest.TestCase):

@@ -71,11 +71,11 @@ class DetectorTests(unittest.TestCase):
 
     def test_after_exercise_the_exercise_limits_last_3_minutes_then_the_timer_starts(self):
         # Last moving window at t=118, so the exercise limits apply until 118 + 180 = 298 (the
-        # pulse comes down as expected); 130 BPM at rest is then outside the resting range and
-        # needs 30 s more.
+        # pulse comes down as expected); 130 BPM at rest is then a little over the resting range
+        # and is watched silently for 120 s before the wearer is asked.
         results = run(EmergencyDetector(), [(120, EXERCISE), *cooling(), (240, resting(130))])
         alerts = [t for t, d in results if d.status == "alert"]
-        self.assertEqual(alerts, [118 + 180 + 30])
+        self.assertEqual(alerts, [118 + 180 + 120])
         self.assertEqual({d.reason for t, d in results if 120 <= t < 298}, {"recovering"})
         self.assertEqual({d.activity for t, d in results if 120 <= t < 298}, {"recovery"})
 
@@ -233,9 +233,9 @@ class CustomizedPatientProfileTests(unittest.TestCase):
 
         profile = PatientProfile(label="cardiac_patient_a", rest_min_bpm=50.0, rest_max_bpm=135.0)
         detector = EmergencyDetector(profile=profile)
-        results = run(detector, [(60, HIGH_AT_REST)])  # 150 BPM > 135 BPM
+        results = run(detector, [(150, HIGH_AT_REST)])  # 150 BPM > 135 BPM
         alerts = [t for t, d in results if d.status == "alert"]
-        self.assertEqual(alerts, [30])
+        self.assertEqual(alerts, [120])  # 15 BPM over: watched silently for 120 s first
 
     def test_custom_profile_persist_seconds_overrides_config(self):
         from ai_agent.models import PatientProfile
@@ -346,8 +346,8 @@ class RecoveryTests(unittest.TestCase):
 
     def test_one_minute_of_exercise_counts(self):
         # 30 moving windows (t=0..58) are one minute of exercise: recovery until 58 + 180.
-        results = run(EmergencyDetector(), [(60, EXERCISE), *cooling(), (180, resting(130))])
-        self.assertEqual(alert_times(results), [58 + 180 + 30])
+        results = run(EmergencyDetector(), [(60, EXERCISE), *cooling(), (240, resting(130))])
+        self.assertEqual(alert_times(results), [58 + 180 + 120])  # 130: silent watch first
 
     def test_short_pauses_do_not_break_an_exercise_stretch(self):
         # 40 s moving, a 6 s pause, 40 s moving: 86 s of exercise, so recovery follows.

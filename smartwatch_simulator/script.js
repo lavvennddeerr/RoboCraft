@@ -403,6 +403,8 @@ const EXPLANATION_NAMES = {
   light_movement: "حركة خفيفة",
   signal_doubt: "شك في الإشارة",
   nothing: "لا شيء",
+  worsening: "يزداد سوءاً",
+  steady: "ثابت، لا يزداد",
 };
 const VERDICT_NAMES = { watch_quietly: "راقب بهدوء", check_now: "افحص الآن" };
 const JUDGE_SOURCES = {
@@ -417,15 +419,27 @@ function renderContextPanel(context) {
   const key = JSON.stringify(context || null);
   if (key === renderedContextKey) return;
   renderedContextKey = key;
-  if (!context || !context.facts) {
+  const quiet = (context && context.quiet_log) || [];
+  if (!context || (!context.facts && !quiet.length)) {
     panel.hidden = true;
     return;
   }
   panel.hidden = false;
-  const facts = context.facts;
+  const quietList = document.getElementById("quietLog");
+  quietList.replaceChildren();
+  (quiet.length ? quiet.slice(-5).reverse() : [{ note: "—" }]).forEach((entry) => {
+    const item = document.createElement("li");
+    item.dir = "auto";
+    const time = entry.time ? new Date(entry.time).toLocaleTimeString() + " • " : "";
+    const bpm = entry.hr_bpm === null || entry.hr_bpm === undefined ? "" : ` (${entry.hr_bpm} BPM)`;
+    item.textContent = `${time}${entry.note}${bpm}`;
+    quietList.appendChild(item);
+  });
   document.getElementById("contextJudge").textContent =
     context.judge === "llm" ? "(نموذج لغوي محلي + قواعد الكود)" : "(قواعد الكود فقط)";
-  fillFactList(document.getElementById("contextFacts"), facts);
+  const factList = document.getElementById("contextFacts");
+  if (context.facts) fillFactList(factList, context.facts);
+  else factList.replaceChildren();
 
   const box = document.getElementById("contextJudgement");
   box.replaceChildren();
@@ -474,6 +488,9 @@ function fillFactList(list, facts) {
     ["الشك في الإشارة", `${DOUBT_NAMES[facts.signal_doubt] || facts.signal_doubt}` +
       ` (${Math.round(facts.unclear_share * 100)}% غير واضح)`],
     ["النوبات في آخر ساعة", String(facts.episodes_last_hour)],
+    ["مدة الخروج عن الحدود", `${Math.round(facts.seconds_outside || 0)} ثانية` +
+      (facts.change_in_episode_bpm === null || facts.change_in_episode_bpm === undefined ? ""
+        : ` • التغيّر منذ بدايتها ${Math.round(facts.change_in_episode_bpm)} BPM`)],
   ];
   list.replaceChildren();
   rows.forEach(([label, value]) => {
@@ -589,7 +606,8 @@ class Vitals {
       this.moveTarget = rand(0.35, 0.8);
       this.tau = 12;
     } else if (name === "danger") {
-      this.base = rand(135, 172);
+      // 25 or more over the resting limit: a forced check, asked after 30 s
+      this.base = rand(145, 172);
       this.moveTarget = 0.012;
       this.tau = 6;
     } else if (name === "hardExercise") {
@@ -622,6 +640,13 @@ class Vitals {
       this.base = Math.max(this.hr, rand(100, 105));
       this.ramp = rand(18, 25);
       this.rampTo = 165;
+      this.moveTarget = 0.012;
+      this.tau = 3;
+    } else if (name === "creeping") {
+      // still wrist, a little over the limit and slowly getting worse (below the forced 10/min)
+      this.base = Math.max(this.hr, rand(121, 123));
+      this.ramp = rand(6, 8);
+      this.rampTo = 137;
       this.moveTarget = 0.012;
       this.tau = 3;
     } else if (name === "loose") {
@@ -734,12 +759,13 @@ async function setScenario(name, keepSequence = false) {
    the last step lasts until another button is pressed. */
 const CONTEXT_SCENARIOS = {
   ctxLight: [["light", 0]],
-  // over the limit for about 35-40 s, then back: inside the 30 s quiet window, so the
-  // wearer is not asked if the judge says "watch quietly" (the code rules still apply)
+  // over the limit for about 35-40 s, then back: inside the 2-minute silent watch, so the
+  // wearer is never asked (the code rules still apply)
   ctxSettle: [["light", 40], ["lightSettle", 0]],
   ctxRecoveryOk: [["hardExercise", 60], ["rest", 0]],
   ctxRecoveryStuck: [["hardExercise", 60], ["stuck", 0]],
   ctxRising: [["rest", 6], ["rising", 0]],
+  ctxCreeping: [["creeping", 0]],
   ctxLoose: [["loose", 0]],
   ctxRepeated: [["mild", 14], ["rest", 26], ["mild", 14], ["rest", 26], ["mild", 14], ["rest", 26], ["mild", 0]],
 };
@@ -855,6 +881,8 @@ document.getElementById("btnEndCall").addEventListener("click", closeCase);
 document.getElementById("btnOpenProfile").addEventListener("click", () => showView("profile"));
 document.getElementById("btnBackHome").addEventListener("click", () => showView("home"));
 
+document.getElementById("btnImOk").addEventListener("click", () =>
+  answerWearer({ kind: "dismiss", reason: "fine" }, "home"));
 document.getElementById("btnCancelExercise").addEventListener("click", () =>
   answerWearer({ kind: "dismiss", reason: "exercise" }, "home"));
 document.getElementById("btnCancelFalse").addEventListener("click", () =>
