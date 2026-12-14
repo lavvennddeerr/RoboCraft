@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from ai_agent.agent import CaseResult, EmergencyAgent, LOG_PATH, Outcome, write_case
 from ai_agent.calibration import AutoBaselineLearner
-from ai_agent.detector import Decision, EmergencyDetector
+from ai_agent.detector import Decision, DetectorConfig, EmergencyDetector
 from ai_agent.interaction import ApprovalResult, Interaction, UserResponse
 from ai_agent.llm import TriageAssistant
 from ai_agent.live_tools import (
@@ -138,6 +138,14 @@ def build_hospital_caller(env: Any, factory: Any = TwilioTestCaller) -> tuple[An
         return factory(env), []
     except (ToolError, ImportError) as error:
         return DryRunCaller(), [f"hospital test call unavailable ({type(error).__name__}); dry run"]
+# Moments when the wearer is deliberately NOT asked: logged only (console, page, monitoring.jsonl).
+QUIET_NOTES = {
+    "moving": "exercise, pulse within the exercise limits: not asked",
+    "recovering": "recovery after exercise, pulse coming down within limits: not asked",
+    "watching_silently": "a little above the resting limit: watching silently, not asked yet",
+}
+QUIET_BACK_IN_RANGE = "back in range during the silent watch: wearer never asked"
+
 DISMISS_REASONS = {
     "fine": "I am fine",
     "exercise": "I was exercising",
@@ -273,12 +281,16 @@ class SimulatorRuntime:
             detector.profile if detector is not None and detector.profile is not None
             else settings.patient_profile
         )
-        self.detector = detector or EmergencyDetector()
+        self.detector = detector or EmergencyDetector(
+            DetectorConfig(mild_watch_seconds=settings.mild_watch_seconds)
+        )
         self.detector.profile = self._base_profile
         self.log_path = log_path
         self.assistant = assistant or TriageAssistant()
-        # With the local model, it reads the situation's facts before the wearer is checked and
-        # may say "watch quietly" (30 s more at most; code rules first). CONTEXT_JUDGE=off: never.
+        # With the local model, it reads the situation's facts before the wearer is checked. A
+        # little over at rest: it may ask earlier only when code confirms the pulse is getting
+        # worse. Exercise or recovery: it may say "watch quietly" (30 s more at most). Code rules
+        # come first. CONTEXT_JUDGE=off: never.
         if (
             self.detector.judge is None
             and self.assistant.enabled
@@ -315,6 +327,8 @@ class SimulatorRuntime:
         self._last_movement: float | None = None
         self._last_quality: str = "waiting"
         self._last_window_time: str | None = None
+        self._quiet_log: list[dict[str, Any]] = []  # last 20 "not asked" notes (no personal data)
+        self._quiet_last: str | None = None
         self._case_result: CaseResult | None = None
         self._call_script: str | None = None
         self._case_error: str | None = None
@@ -395,6 +409,7 @@ class SimulatorRuntime:
             self._last_movement = None
             self._last_quality = "waiting"
             self._last_window_time = None
+            self._quiet_log, self._quiet_last = [], None
             self._case_result = None
             self._call_script = None
             self._case_error = None
@@ -483,6 +498,7 @@ class SimulatorRuntime:
                 Reading(timestamp, hr_bpm, movement, concentration)
             )
             self._last_decision = decision
+            self._note_quiet(decision, timestamp)
             calibrating = self._mode == "patient" and self._profile is None
             if calibrating and quality.reliable and decision.activity == "rest":
                 if self._learner is None:
@@ -657,6 +673,38 @@ class SimulatorRuntime:
             self._condition.notify_all()
             return self.snapshot()
 
+    def _note_quiet(self, decision: Decision, timestamp: datetime) -> None:
+        """Log (only) when the wearer is deliberately not asked: exercise or recovery within the
+        limits, the start of a silent watch, and a pulse back in range during that watch. Once
+        per change, with no personal data. A failed write never stops monitoring."""
+        key = decision.reason if decision.reason in QUIET_NOTES else None
+        note = QUIET_NOTES.get(key) if key is not None else None
+        if decision.reason == "within_range":
+            if self._quiet_last == "watching_silently":
+                key, note = "back_in_range", QUIET_BACK_IN_RANGE
+            else:
+                self._quiet_last = None
+        elif decision.status in ("alert", "alert_open"):
+            self._quiet_last = None
+        if note is None or key == self._quiet_last:
+            return
+        self._quiet_last = None if key == "back_in_range" else key
+        entry = {
+            "time": timestamp.isoformat(),
+            "event": key,
+            "note": note,
+            "hr_bpm": round(decision.hr_bpm) if decision.hr_bpm is not None else None,
+        }
+        self._quiet_log = (self._quiet_log + [entry])[-20:]
+        print(f"[monitoring] {note} ({entry['hr_bpm']} BPM)", flush=True)
+        try:
+            path = self.log_path.parent / "monitoring.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry) + "\n")
+        except OSError:
+            pass
+
     def snapshot(self) -> dict[str, Any]:
         with self._condition:
             remaining = (
@@ -789,6 +837,7 @@ class SimulatorRuntime:
                         self.detector.judgement_facts.to_dict()
                         if self.detector.judgement_facts else None
                     ),
+                    "quiet_log": list(self._quiet_log),
                 },
                 "agent": self._agent_trace,
                 "response_interpretation": {

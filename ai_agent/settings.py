@@ -22,12 +22,17 @@ class Settings:
     countdown_seconds: float = 30.0  # time the wearer has to answer before anything is sent
     approval_seconds: float = 60.0  # time a person has to approve the hospital call
     patient_profile: PatientProfile = field(default_factory=PatientProfile)
+    # A pulse a little above the resting limit is watched silently this long before the wearer
+    # is asked (0: off, the old 30 s check). Forced cases are always asked at 30 s.
+    mild_watch_seconds: float = 120.0
 
     def __post_init__(self) -> None:
         if not 5 <= self.countdown_seconds <= 300:
             raise ValueError("countdown_seconds must be between 5 and 300")
         if not 5 <= self.approval_seconds <= 600:
             raise ValueError("approval_seconds must be between 5 and 600")
+        if not 0 <= self.mild_watch_seconds <= 600:
+            raise ValueError("mild_watch_seconds must be between 0 and 600")
 
 
 def parse_contacts(text: str) -> tuple[Contact, ...]:
@@ -91,6 +96,7 @@ def settings_from_env(env: Mapping[str, str]) -> Settings:
         countdown_seconds=_number(env, "COUNTDOWN_SECONDS", defaults.countdown_seconds),
         approval_seconds=_number(env, "APPROVAL_SECONDS", defaults.approval_seconds),
         patient_profile=_profile_from_env(env, defaults.patient_profile),
+        mild_watch_seconds=_number(env, "MILD_WATCH_SECONDS", defaults.mild_watch_seconds),
     )
 
 

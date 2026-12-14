@@ -31,6 +31,11 @@ The system consists of four main components:
   recovery; whether the pulse comes down after exercise; how fast it rises at rest; doubt about
   the signal; episodes in the last hour. With the local LLM, the model reads them together just
   before the wearer would be checked (see Reading the situation below).
+- Bothers the wearer as little as possible. Exercise, or recovery after it, within the limits:
+  nothing is asked, it is only logged. A pulse a little above the resting limit (less than
+  20 BPM over, with no forced rule): watched silently for up to 2 minutes (`MILD_WATCH_SECONDS`);
+  back in range means the wearer is never asked; still high at the end means one question. The
+  forced cases are asked once after 30 s, as before.
 - Supports personalized resting heart-rate ranges and persistence settings through `PatientProfile`,
   learned automatically in patient mode (`ai_agent/calibration.py`).
 
@@ -218,7 +223,7 @@ If it is still blocked, use Docker (Option A), which is not affected.
 
 ### Optional: local LLM (Ollama + qwen2.5:3b)
 
-The LLM writes the wearer check-in and the briefings, reads the wearer's typed reply, reads the
+The LLM writes the briefings, reads the wearer's typed reply, reads the
 situation just before the wearer is checked, and plans the agent's steps within the code's rules. It runs only on this computer: the app refuses any LLM
 address that is not `127.0.0.1`/`localhost`, so health data and location never leave it.
 
@@ -252,18 +257,19 @@ few seconds on a CPU with 8 GB of RAM. If the model is slow, stopped or missing,
 the fixed plan and built-in rules, and the page shows the reason (for example
 `local LLM unavailable (TimeoutError)`).
 
-Each job has its own status (check-in, reply, briefing, planner, context judge). If the model answers
+Each job has its own status (reply, briefing, planner, context judge; the wearer's question is
+fixed text, see Wearer replies below). If the model answers
 but one job's answer is rejected, only that job uses its template, and the bar says, for example,
 `local LLM enabled (template used for: briefing)`.
 
-**How the model's wording is kept safe.** The check-in and the briefing get the alert as words only
+**How the model's wording is kept safe.** The briefing gets the alert as words only
 (for example "above the safe range", "rising"), never numbers, coordinates or names. The model may
 write a placeholder (`{pulse}`, `{range}`, `{duration}`) and code puts the checked value in. Code
 rejects a sentence with digits, too long, with a forbidden medical term, an unknown placeholder,
 advice or urgency words (doctor, urgent, emergency, patient, …), or that puts the pulse on the wrong
 side of the range. A rejected sentence is sent back once with the reason; if the second answer also
-fails, the template is used. Measured on 8 varied alerts with `qwen2.5:3b`: check-in 0/8 and briefing
-1/8 still use the template (before this change: 6/8 and 7/8, mostly for echoing numbers). Passing the
+fails, the template is used. Measured on 8 varied alerts with `qwen2.5:3b` (when the model still
+wrote the wearer's question): check-in 0/8 and briefing 1/8 still use the template (before this change: 6/8 and 7/8, mostly for echoing numbers). Passing the
 checks does not prove a sentence is perfect: one check-in called a falling pulse "stable".
 
 ### Configure (optional)
@@ -283,10 +289,11 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 | `LOCATION_LAT`, `LOCATION_LON` | Fallback location when the browser shares no GPS (default: Irbid) |
 | `COUNTDOWN_SECONDS`, `APPROVAL_SECONDS` | Time to answer the check-in (default 30) and to approve the call (default 60) |
 | `PATIENT_REST_MIN_BPM`, `PATIENT_REST_MAX_BPM`, `PATIENT_PERSIST_SECONDS` | Resting heart-rate limits (default 40–120 BPM, 30 s) |
+| `MILD_WATCH_SECONDS` | How long a pulse a little above the resting limit is watched silently before the wearer is asked (default 120, 0 to 600; 0 turns the silent watch off and asks at 30 s) |
 | `SIMULATOR_ENABLE_NTFY`, `NTFY_TOPIC` | Opt in to public ntfy.sh test notifications |
 | `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS` | Optional **local** model (loopback only, timeout up to 10 s); see Optional: local LLM |
 | `AGENT_PLANNER` | `fixed` to use the fixed plan even when the LLM is configured |
-| `CONTEXT_JUDGE` | `off` to keep the LLM out of reading the situation (always check at 30 s) |
+| `CONTEXT_JUDGE` | `off` to keep the LLM out of reading the situation (no early question during the silent watch; otherwise check at 30 s) |
 | `TWILIO_*` (including `TWILIO_VOICE_ALERTS` and `TWILIO_TRIAL_MODE`), `TEST_PHONE_NUMBER`, `HOSPITAL_TEST_NUMBER` | SMS and call to the emergency contact; real call to the team phone that plays the hospital (see Twilio setup) |
 
 > Keep your `.env` file private. Never commit API credentials, tokens, or personal information.
@@ -298,7 +305,7 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 python -m unittest discover -s tests -t .
 ```
 
-The project includes **363 unit tests**; the run ends with `OK (skipped=6)`. They need neither
+The project includes **381 unit tests**; the run ends with `OK (skipped=6)`. They need neither
 internet nor Ollama, and they send nothing. The 6 skipped tests check typed replies, the
 situation reading and the model's wording against the real local model; with Ollama running and the LLM settings in
 `.env`, run them with:
@@ -329,26 +336,30 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 |---|---|---|
 | وضع طبيعي (راحة) | Resting heart rate 58–80 BPM, no movement | Normal |
 | تمرين رياضي (نبض مرتفع + حركة) | Resting rate + 55–95 BPM, arm movement 0.35–0.8 g | No alert: exercise limits 50–180 BPM |
-| نبض مرتفع مستمر أثناء الراحة | 135–172 BPM, no movement | Alert after about 30–40 s, then a 30 s check-in on the watch |
+| نبض مرتفع مستمر أثناء الراحة | 145–172 BPM, no movement (25 or more over the limit: a forced case) | Alert after about 30–40 s, then one 30 s question on the watch |
 | محاكاة نبض خطر (on the watch) or the side (SOS) button | Same as the row above | Same as the row above |
 | إعادة ضبط | Back to normal mode and resting data | |
 
-**Reading the situation** (the seven buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
+**Reading the situation** (the eight buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
 الحالة** next to the watch shows the facts the code computes now and, when an episode reaches the
 check, what decided it: the LLM, the code rules (قواعد الكود), or the safe fallback (بديل آمن).
-Times are from the moment the pulse goes outside the limits.
+Under **سُجّل فقط، ولم يُسأل مرتديها** it lists the last times the wearer was deliberately not asked.
+Times are from the moment the pulse goes outside the limits. Measured with `qwen2.5:3b`, 3 runs of
+each, on generated signals:
 
 | Button | What it generates | Expected result |
 |---|---|---|
-| حركة خفيفة ونبض فوق الحد قليلاً | 127–133 BPM, light arm movement (under the 0.10 g "moving" line) | The LLM decides. In 10 runs with `qwen2.5:3b`: "watch quietly" (light movement explains it) 8 times, check at 60 s; "check now" twice, when a few windows were unclear, check at 30 s. Without the LLM: check at 30 s |
-| حركة خفيفة ونبض يعود وحده (عرض) | The same light movement and 127–133 BPM for 40 s, then the pulse settles back near rest (still light movement). Over the limit for about 34–40 s | Demo of the quiet window. If the LLM says "watch quietly", the pulse is back before the check is due (60 s), so the wearer is never asked and no contact is told. In 10 runs with `qwen2.5:3b`: undisturbed 9 times; once the model said "check now" (some signal doubt) and the wearer was asked at 30 s. Without the LLM, or if it says "check now": check at 30 s. The safety rules are the same as for every scenario |
+| حركة خفيفة ونبض فوق الحد قليلاً | 127–133 BPM, light arm movement (under the 0.10 g "moving" line) | Silent watch: asked once at 120 s (3 of 3 runs). Same without the LLM |
+| حركة خفيفة ونبض يعود وحده (عرض) | The same light movement and 127–133 BPM for 40 s, then the pulse settles back near rest (still light movement). Over the limit for about 34–40 s | The pulse is back during the silent watch: the wearer is never asked and no contact is told (3 of 3 runs; also without the LLM, and also if the model says "check now", because nothing shows it getting worse). The log shows "back in range during the silent watch" |
 | تمرين ثم تعافٍ طبيعي | 1 min of hard exercise, then rest | No check; the panel shows the pulse coming down as expected |
 | تمرين ثم نبض لا ينخفض | 1 min of hard exercise, then the pulse stays at about 145–150 at rest | Code rule "not coming down after exercise": check 1 min after exercise stops, plus 30 s |
 | نبض يرتفع بسرعة أثناء السكون | Still; from about 100 BPM rising 18–25 BPM per minute | Code rule "rising fast at rest": check at 30 s, never watched quietly |
-| الساعة مرتخية (شك في الإشارة) | 127–133 BPM, still; the pulse is lost for 6–8 s now and then | Signal doubt shown; the LLM may watch quietly (check at about 60 s) or check now |
+| نبض فوق الحد قليلاً ويزداد ببطء | Still; from about 122 BPM rising 6–8 BPM per minute (below the forced 10), up to 137 | Getting worse: the LLM says "check now" and code confirms (still rising 5 BPM per minute or more, or 8 BPM higher than at the start), so the wearer is asked early: at 58–80 s (3 of 3 runs). Without the LLM: at 120 s |
+| الساعة مرتخية (شك في الإشارة) | 127–133 BPM, still; the pulse is lost for 6–8 s now and then | Signal doubt shown; silent watch, asked once at 120 s (3 of 3 runs) |
 | نوبات متكررة | Three short spikes over the limit (14 s each), then it stays over | Episode count rises; on the 4th episode, code rule "4 episodes in the last hour": check at 30 s |
 
-**Wearer replies** during the check-in. The buttons act directly. A typed reply dismisses the
+**Wearer replies** during the check-in. The watch asks one fixed question: "Abnormal heart rate.
+Alerting your contact unless you tap I'm OK." The buttons act directly. A typed reply dismisses the
 alert only if it plainly says the wearer is fine (for example `أنا بخير`, `انا منيح`, `I'm fine`,
 `All good`) and has nothing else that could be a symptom, a negation, a doubt, a question or a
 request. It may add exercise or a wrong reading (`صعدت الدرج للتو`, `the watch was loose`). This
@@ -357,7 +368,7 @@ alert. Every other typed reply asks for help.
 
 | Reply | Result |
 |---|---|
-| Button إلغاء: كنت أتمرن or إلغاء: قراءة خاطئة | Dismissed; quiet for 10 minutes |
+| Button أنا بخير (I'm OK), إلغاء: كنت أتمرن or إلغاء: قراءة خاطئة | Dismissed; quiet for 10 minutes |
 | Button اطلب المساعدة الآن, or no answer before the countdown ends | Help requested |
 | Typed: `أنا بخير، صعدت الدرج للتو` / `I'm fine, I just climbed the stairs` | Dismissed (clear reply rule) |
 | Typed: `أنا تمام، قراءة خاطئة` / `I am okay, the watch was loose` | Dismissed (clear reply rule) |
@@ -388,7 +399,8 @@ The usual resting BPM must be between 48 and 112.
 2. Choose **عادي (40–120 BPM)** and press **وضع طبيعي (راحة)**. After a few seconds the watch
    shows a resting heart rate.
 3. Press **نبض مرتفع مستمر أثناء الراحة**. The heart rate rises, and after about 30–40 s the watch
-   asks the wearer if they are OK, with a 30 s countdown.
+   asks once: "Abnormal heart rate. Alerting your contact unless you tap I'm OK.", with a 30 s
+   countdown.
 4. Type `أشعر بدوار وضيق نفس` and press **إرسال الرد** (or press **اطلب المساعدة الآن**).
 5. Watch the agent panel next to the watch fill in: the goal, the proposed plan, and each decision
    with who made it and why.
@@ -396,7 +408,9 @@ The usual resting BPM must be between 48 and 112.
    With ntfy or Twilio set up, the approval arrives on the contact's phone instead. The call is a
    dry run; a real hospital is never called.
 7. Press **إغلاق الحالة**. Then press **تمرين رياضي** for a minute: the heart rate is just as high,
-   but no alert, because the wearer is moving.
+   but no alert, because the wearer is moving; it is only logged under سُجّل فقط.
+8. Press **حركة خفيفة ونبض يعود وحده (عرض)**: the pulse goes a little over the limit and settles
+   back during the silent watch, so the wearer is never asked.
 
 Run the exercise case after the alert case, or press **إعادة ضبط** in between: right after exercise
 the exercise limits still apply, so a high resting rate is checked only once it is clear that the
@@ -502,7 +516,7 @@ Safety and current prototype limits:
   `SIMULATOR_ENABLE_NTFY=true` turns ntfy on with a random topic printed by the server.
 - Live browser coordinates are sent to the local bridge and to OpenStreetMap for hospital
   discovery. If location permission is unavailable, the configured simulated coordinates are used.
-- Optional LLM assistance can tailor the wearer check-in, classify free-text responses, compose
+- Optional LLM assistance can classify free-text responses, compose
   contact/approval/call briefings, and plan the agent's steps within the code's rules. It is not part
   of the safety-critical detector or baseline learner, and it can never dismiss an alert or allow a
   call on its own: a typed reply is dismissed only by the strict "clearly fine" rule above, which also applies
@@ -521,7 +535,24 @@ Safety and current prototype limits:
   of the arm does not count. One minute after exercise the pulse must have dropped at least
   12 BPM, or the resting range applies again. Either way the pulse must stay outside the limits
   for 30 s.
-- **Reading the situation.** Six seconds before the wearer would be checked, the local LLM gets
+- **Silent watch.** A pulse at rest (still or light movement) less than 20 BPM above the upper
+  limit, with none of the forced rules below, is not asked about at 30 s. It is watched silently
+  for up to `MILD_WATCH_SECONDS` (120 s) from the first reading over the limit. Back in range: the
+  wearer is never asked. Still high at the end: asked once. During the watch the LLM is asked
+  again every 20 s one question, "is it getting worse?"; its "check now" counts (never before
+  30 s) only when code confirms it: still rising at least 5 BPM per minute, or at least 8 BPM
+  higher than at the start of the episode. A missing, invalid or failed answer never makes it ask
+  earlier. If a forced rule starts during the watch (for example the pulse goes 20 BPM over), the
+  wearer is asked at once. In 5 runs each with `qwen2.5:3b` on fixed facts: steady and still,
+  watch silently 5/5; worsening, ask early 10/10 (still and light movement); steady with light
+  movement, the model said "check now" 5/5 and code kept watching silently, because nothing
+  showed it getting worse.
+- **Logged only.** When the wearer is deliberately not asked (exercise within the limits, recovery
+  within the limits, the start of a silent watch, back in range during it) one line is printed in
+  the server console, kept on the page (last 20) and appended to `logs/monitoring.jsonl` (time,
+  event, note and BPM; no name, phone or location). `logs/` is not in git.
+- **Reading the situation** (forced cases, and exercise or recovery above the limits). Six seconds
+  before the wearer would be checked, the local LLM gets
   the facts the code computed (state, recovery after exercise, rise rate at rest, signal doubt,
   episodes in the last hour; numbers and labels only, no personal data). It answers with the
   state it understood, what explains the reading (light movement, signal doubt, or nothing),
@@ -544,7 +575,7 @@ Safety and current prototype limits:
   18–25 BPM per minute is still found in all 60 runs (58 by the 30 s check; in the other 2 the
   check still comes at 30 s, because a still wearer with a clear signal has nothing to explain
   the reading). Without the LLM the
-  wearer is checked at 30 s, as before. `qwen2.5:3b` follows this only roughly; when it is
+  wearer is checked at 30 s (or, in the silent watch, at its end). `qwen2.5:3b` follows this only roughly; when it is
   unsure it mostly says "check now", the safe side.
 - In patient mode the detector keeps running with the default limits while calibrating. Only
   clear resting windows that those limits call normal are learned (not during or just after

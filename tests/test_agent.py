@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ai_agent.agent import EmergencyAgent, Outcome, format_plan, make_plan, write_case
+from ai_agent.agent import CHECK_IN_TEXT, EmergencyAgent, Outcome, format_plan, make_plan, write_case
 from ai_agent.interaction import ApprovalResult, ScriptedInteraction, UserResponse
 from ai_agent.models import AlertInfo, Contact, Hospital, Location, ToolError
 from ai_agent.settings import Settings
@@ -273,3 +273,50 @@ class PlanAndLogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckInQuestionTests(unittest.TestCase):
+    """The wearer is asked one fixed, plain question; the answers and the paths after it are unchanged."""
+
+    class Recording(ScriptedInteraction):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.texts = []
+
+        def ask_wearer(self, text, seconds):
+            self.texts.append(text)
+            return super().ask_wearer(text, seconds)
+
+    class Assistant:
+        """An assistant whose own check-in wording must not be used."""
+
+        def contextualize_alert(self, _alert):
+            raise AssertionError("the check-in question is fixed")
+
+        def briefing(self, *_args, **_kwargs):
+            raise RuntimeError("use the template")
+
+    def test_the_question_says_what_happens_next(self):
+        self.assertEqual(CHECK_IN_TEXT, "Abnormal heart rate. Alerting your contact unless you tap I'm OK.")
+        for assistant in (None, self.Assistant()):
+            with self.subTest(assistant=assistant):
+                interaction = self.Recording(approve_number=1)
+                EmergencyAgent(FakeFinder(), DryRunSmsSender(), DryRunCaller(), interaction,
+                               Settings(contacts=CONTACTS), clock=lambda: NOW, assistant=assistant).handle(ALERT)
+                self.assertEqual(interaction.texts, [CHECK_IN_TEXT])
+
+    def test_im_ok_help_and_no_answer_keep_their_paths(self):
+        cases = {
+            "fine": (UserResponse("dismiss", "I am fine"), Outcome.DISMISSED, 0),
+            "help": (UserResponse("need_help"), Outcome.HOSPITAL_CALLED, 2),
+            "no answer": (None, Outcome.HOSPITAL_CALLED, 2),
+        }
+        for name, (response, outcome, told) in cases.items():
+            with self.subTest(name=name):
+                sms, caller = DryRunSmsSender(), DryRunCaller()
+                interaction = self.Recording(wearer=response, approve_number=1)
+                result = EmergencyAgent(FakeFinder(), sms, caller, interaction, Settings(contacts=CONTACTS),
+                                        clock=lambda: NOW).handle(ALERT)
+                self.assertEqual(result.outcome, outcome)
+                self.assertEqual(len(sms.sent), told)
+                self.assertEqual(interaction.asked.count("approval"), 0 if outcome == Outcome.DISMISSED else 1)
