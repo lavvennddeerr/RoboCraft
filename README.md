@@ -402,17 +402,8 @@ alert. Every other typed reply asks for help.
 | Typed: `مش بخير` / `I'm not fine`, `لا أعرف` | Help requested |
 | Typed: `كنت أتمرن` / `I was exercising` (no "I'm fine") | Help requested: use the cancel button |
 
-**Jury panel** (لوحة التحكيم, under the controls). It returns at once, with no alert:
-
-| User | Usual resting BPM | BPM | Result |
-|---|---|---|---|
-| مستخدم عادي (normal) | | `160` | High (range 40–120) |
-| مستخدم عادي (normal) | | `100` | Normal |
-| مستخدم عادي (normal) | | `35` | Low |
-| مستخدم مريض (patient) | `74` | `100` | High: this patient's learned range is about 61–85 |
-| مستخدم مريض (patient) | `100` | `100` | Normal (range about 87–111) |
-
-The usual resting BPM must be between 48 and 112.
+The old **jury panel** (لوحة التحكيم), which only classified a typed number, is hidden. Use
+**جرّب حالتك** instead: it runs the whole path (signal, detector, model, agent).
 
 **Console demo without a browser:** `python -m ai_agent.demo --offline` (sample hospitals, nothing sent).
 
@@ -660,7 +651,8 @@ when location is denied, unavailable, or the page is not in a secure context. Th
 configured `LOCATION_LAT` / `LOCATION_LON` are used for fallback. Each sensor window sends the
 current location to the local backend, which uses it for hospital lookup and briefings.
 
-Choose **Normal** or **Patient calibration**. In patient mode,
+Choose **Normal** (عادي) or **Patient calibration** (button **معايرة على نبضك**: it learns the
+wearer's own resting range, as before). In patient mode,
 start the resting scenario and let calibration finish (about 15–40 s) before trying the high-rate case.
 The high-resting-heart-rate case must persist through the detector's configured time before the
 wearer countdown starts. The buttons in the countdown send a real response to the Python agent.

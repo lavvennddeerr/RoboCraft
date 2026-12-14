@@ -696,6 +696,10 @@ body {
 }
 
 /* لوحة التحكيم */
+.jury-panel[hidden] {
+  display: none;
+}
+
 .jury-panel {
   display: flex;
   flex-wrap: wrap;

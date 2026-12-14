@@ -183,7 +183,7 @@
     <aside class="sim-controls">
       <span class="sim-label">اختر الوضع:</span>
       <button id="modeNormalBtn" class="ctrl-btn">عادي (40–120 BPM)</button>
-      <button id="modePatientBtn" class="ctrl-btn">مريض (معايرة تلقائية)</button>
+      <button id="modePatientBtn" class="ctrl-btn">معايرة على نبضك</button>
       <label class="sim-label" for="personSelect">الشخص (نبض متوقع تعلّمه نموذج من PPG-DaLiA):</label>
       <select id="personSelect" class="ctrl-select">
         <option value="default">Default (الافتراضي: كما هو اليوم)</option>
@@ -224,8 +224,8 @@
       <small class="sim-disclaimer">تولّد الصفحة إشارة اصطناعية بهذا النبض وهذه الحركة وترسلها كل ثانيتين، فتمر في الكاشف والنموذج والوكيل كأي حالة أخرى. يبقى النبض كما هو حتى تضغط زراً آخر.</small>
     </aside>
 
-    <!-- لوحة التحكيم: أدخل نبضاً واعرف دلالته لهذا المستخدم -->
-    <aside class="jury-panel">
+    <!-- لوحة التحكيم القديمة: مخفية (حلّت محلها "جرّب حالتك"، التي تمر في المسار الكامل) -->
+    <aside id="oldJuryPanel" class="jury-panel" hidden>
       <span class="sim-label">لوحة التحكيم:</span>
       <select id="juryUser">
         <option value="normal">مستخدم عادي</option>
