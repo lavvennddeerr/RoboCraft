@@ -179,18 +179,6 @@
       <div class="agent-note">الكود يحدد الخطوات المسموحة في كل لحظة: لا اتصال دون موافقة شخص.</div>
     </aside>
 
-    <!-- ما يحسبه الكود عن الحالة، وما فهمه النموذج منها: راقب بهدوء أو افحص الآن -->
-    <aside id="contextPanel" class="agent-panel" hidden>
-      <div class="agent-title">🔎 قراءة الحالة <span id="contextJudge" class="agent-planner"></span></div>
-      <div class="agent-label">ما يحسبه الكود الآن:</div>
-      <ul id="contextFacts" class="agent-plan context-facts"></ul>
-      <div class="agent-label">آخر قرار قبل فحص مرتديها:</div>
-      <div id="contextJudgement" class="context-judgement"></div>
-      <div class="agent-label">سُجّل فقط، ولم يُسأل مرتديها:</div>
-      <ul id="quietLog" class="agent-plan context-facts"></ul>
-      <div class="agent-note">نبض أعلى من حد الراحة بأقل من 20: مراقبة صامتة حتى دقيقتين (MILD_WATCH_SECONDS)، ثم سؤال واحد إن بقي مرتفعاً. يُسأل أبكر فقط إذا قال النموذج "افحص الآن" وأكّد الكود أنه يزداد سوءاً. الكود يسأل بعد 30 ثانية دائماً إذا كان النبض تحت الحد الأدنى، أو بعيداً عن الحدود بـ 20 أو أكثر، أو يرتفع 10 في الدقيقة أو أكثر والمعصم ساكن، أو لا ينخفض بعد التمرين، أو تكررت النوبات 3 مرات في الساعة. أثناء التمرين أو بعده: "راقب بهدوء" تؤخر الفحص 30 ثانية على الأكثر.</div>
-    </aside>
-
     <!-- هذه الأزرار تولّد نوافذ حساسات اصطناعية وترسلها إلى الوكيل الخلفي -->
     <aside class="sim-controls">
       <span class="sim-label">اختر الوضع:</span>
@@ -233,6 +221,23 @@
       <button id="juryRun" class="ctrl-btn">حلّل</button>
       <div id="juryResult" class="jury-result" role="status"></div>
     </aside>
+
+    <!-- تفاصيل القرار: مغلقة افتراضياً، في أسفل الصفحة -->
+    <details id="decisionDetails" class="decision-details">
+      <summary>تفاصيل القرار</summary>
+      <!-- ما يحسبه الكود عن الحالة، وما فهمه النموذج منها: راقب بهدوء أو افحص الآن -->
+      <aside id="contextPanel" class="agent-panel" hidden>
+        <div class="agent-title">🔎 قراءة الحالة <span id="contextJudge" class="agent-planner"></span></div>
+        <div class="agent-label">ما يحسبه الكود الآن:</div>
+        <ul id="contextFacts" class="agent-plan context-facts"></ul>
+        <div class="agent-label">آخر قرار قبل فحص مرتديها:</div>
+        <div id="contextJudgement" class="context-judgement"></div>
+        <div class="agent-label">سُجّل فقط، ولم يُسأل مرتديها:</div>
+        <ul id="quietLog" class="agent-plan context-facts"></ul>
+        <div class="agent-note">نبض أعلى من حد الراحة بأقل من 20: مراقبة صامتة حتى دقيقتين (MILD_WATCH_SECONDS)، ثم سؤال واحد إن بقي مرتفعاً. يُسأل أبكر فقط إذا قال النموذج "افحص الآن" وأكّد الكود أنه يزداد سوءاً. الكود يسأل بعد 30 ثانية دائماً إذا كان النبض تحت الحد الأدنى، أو بعيداً عن الحدود بـ 20 أو أكثر، أو يرتفع 10 في الدقيقة أو أكثر والمعصم ساكن، أو لا ينخفض بعد التمرين، أو تكررت النوبات 3 مرات في الساعة. أثناء التمرين أو بعده: "راقب بهدوء" تؤخر الفحص 30 ثانية على الأكثر.</div>
+      </aside>
+      <p class="details-empty">لا تفاصيل بعد: تظهر هنا عند وجود حالة أو قرار.</p>
+    </details>
   </main>
 
   <script src="script.js"></script>

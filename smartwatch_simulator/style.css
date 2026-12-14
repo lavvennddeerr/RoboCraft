@@ -849,3 +849,33 @@ body {
   margin: 4px 0 6px;
   line-height: 1.6;
 }
+
+/* تفاصيل القرار: قسم قابل للطي في أسفل الصفحة، مغلق افتراضياً */
+.decision-details {
+  width: min(420px, 92vw);
+  font-size: 12px;
+}
+.decision-details > summary {
+  cursor: pointer;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(17, 23, 35, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-weight: 700;
+}
+.decision-details[open] > summary {
+  margin-bottom: 8px;
+}
+.decision-details .agent-panel {
+  width: 100%;
+  box-sizing: border-box;
+}
+.details-empty {
+  display: none;
+  margin: 0;
+  padding: 8px 14px;
+  color: #94a3b8;
+}
+.decision-details .agent-panel[hidden] + .details-empty {
+  display: block;
+}

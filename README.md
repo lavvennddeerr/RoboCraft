@@ -352,7 +352,7 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 | إعادة ضبط | Back to normal mode and resting data | |
 
 **Reading the situation** (the nine buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
-الحالة** next to the watch shows the facts the code computes now and, when an episode reaches the
+الحالة**, at the bottom of the page under **تفاصيل القرار** (closed by default; click to open), shows the facts the code computes now and, when an episode reaches the
 check, what decided it: the LLM, the code rules (قواعد الكود), or the safe fallback (بديل آمن).
 Under **سُجّل فقط، ولم يُسأل مرتديها** it lists the last times the wearer was deliberately not asked.
 Times are from the moment the pulse goes outside the limits. Measured with `qwen2.5:3b`, 3 runs of
