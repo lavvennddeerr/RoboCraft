@@ -766,7 +766,7 @@ class Vitals {
     this.move += ((this.moveTarget - this.move) * dt) / 4;
     this.resp += this.respHz * dt;
     const rsa = 2 * Math.sin(2 * Math.PI * this.resp) * (1 - Math.min(1, this.move * 1.5));
-    this.cardiac = (this.cardiac + (Math.max(35, this.hr + this.hrv + rsa) / 60) * dt) % 1;
+    this.cardiac = (this.cardiac + (Math.max(25, this.hr + this.hrv + rsa) / 60) * dt) % 1;
   }
 
   fill(seconds) {
@@ -1028,9 +1028,15 @@ document.getElementById("customStart").addEventListener("click", () => {
   const out = document.getElementById("customResult");
   const bpm = Number(document.getElementById("customBpm").value);
   const moveText = document.getElementById("customMove").value;
-  if (!Number.isFinite(bpm) || bpm < 35 || bpm > 220) {
+  // only what the watch reads correctly (measured, see the README "What the watch reads"):
+  // 50-220 at rest; with walking or exercise the model reads about 82 for anything under 100
+  const moving = Number(moveText) >= 0.1;
+  const lowest = moving ? 100 : 50;
+  if (!Number.isFinite(bpm) || bpm < lowest || bpm > 220) {
     out.className = "jury-result high";
-    out.textContent = "أدخل نبضاً بين 35 و220";
+    out.textContent = moving
+      ? "مع المشي أو التمرين: أدخل نبضاً بين 100 و220 (المدى الذي تقرؤه الساعة بشكل صحيح)"
+      : "أدخل نبضاً بين 50 و220 (المدى الذي تقرؤه الساعة بشكل صحيح)";
     return;
   }
   markScenario(null);

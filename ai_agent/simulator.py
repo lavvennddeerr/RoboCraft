@@ -53,7 +53,7 @@ from ai_agent.tools import (
     TwilioSmsSender,
 )
 from data_processing.features import features_from_window
-from data_processing.hr_estimator import HeartRateEstimator
+from data_processing.hr_estimator import HeartRateEstimator, window_heart_rate
 from data_processing.signal_quality import assess, inputs_from_features
 from shared.sensor_window import SensorWindow
 
@@ -488,7 +488,7 @@ class SimulatorRuntime:
         values = features_from_window(window)
         movement, concentration = inputs_from_features(values)
         quality = assess(movement, concentration, self.detector.config.limits)
-        hr_bpm = self.estimator.estimate_features(values)
+        hr_bpm = window_heart_rate(self.estimator, window, values)
         timestamp = datetime.fromisoformat(window.timestamp)
 
         start_agent = False

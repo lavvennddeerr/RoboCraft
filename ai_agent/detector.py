@@ -45,6 +45,7 @@ from ai_agent.context import (
 )
 from ai_agent.models import PatientProfile
 from data_processing.features import features_from_window
+from data_processing.hr_estimator import window_heart_rate
 from data_processing.signal_quality import QualityLimits, assess, inputs_from_features
 from shared.sensor_window import SensorWindow
 
@@ -520,7 +521,7 @@ def reading_from_window(window: SensorWindow, estimator) -> Reading:
     movement, concentration = inputs_from_features(values)
     return Reading(
         time=datetime.fromisoformat(window.timestamp),
-        hr_bpm=estimator.estimate_features(values),
+        hr_bpm=window_heart_rate(estimator, window, values),
         movement_g=movement,
         concentration=concentration,
     )

@@ -19,7 +19,10 @@ The system consists of four main components:
 - Validates 8-second `SensorWindow` inputs.
 - Extracts PPG and motion-related features.
 - Assesses signal quality and resting-state conditions.
-- Estimates heart rate (BPM) using a trained `scikit-learn` model.
+- Estimates heart rate (BPM) using a trained `scikit-learn` model. The model only outputs about
+  53–170 BPM, so a separate peak check (`data_processing/peak_check.py`) reads clear pulses above
+  165 BPM straight from the PPG. Slow pulses below about 50 BPM are not read (see
+  [What the watch reads](#what-the-watch-reads-30220-bpm)).
 - Learns, per person, the pulse expected from their wrist movement now and over the last minutes
   (`data_processing/personal_pulse.py`, trained on the public PPG-DaLiA recordings; see
   [Personal expected pulse](#personal-expected-pulse-person-selector)).
@@ -355,9 +358,10 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 | محاكاة نبض خطر (on the watch) or the side (SOS) button | Same as the row above | Same as the row above |
 | إعادة ضبط | Back to normal mode and resting data | |
 
-**Your own case** (**جرّب حالتك**, under the scenario buttons). Type any pulse from 35 to
-220 (**النبض**), choose the movement (**الحركة**: still, light movement, walking or exercise)
-and press **ابدأ**. The page generates windows with that pulse and movement every 2 s. They go
+**Your own case** (**جرّب حالتك**, under the scenario buttons). Type a pulse (**النبض**), choose
+the movement (**الحركة**: still, light movement, walking or exercise) and press **ابدأ**. Only the
+range the watch reads correctly is accepted: 50–220 BPM still or with light movement, 100–220 BPM
+with walking or exercise (see [What the watch reads](#what-the-watch-reads-30220-bpm)). The page generates windows with that pulse and movement every 2 s. They go
 through the same detector, local model and agent as every other case, and continue until
 another button is pressed. Examples: `130` still → watched silently, then one question after
 about 2 minutes; `150` with exercise → nothing is asked (exercise limits 50–180 BPM).
@@ -596,6 +600,82 @@ and hand games it often cannot, and the wearer sees "signal lost" instead of a n
 detector does not guess a pulse from a bad signal; after 60 s without one it asks whether the
 watch is on the wrist. A better pulse estimator during movement would help more than a lower
 limit. Like the numbers above, this comes from 15 people, one study and one watch.
+
+---
+
+## What the watch reads (30–220 BPM)
+
+The heart-rate model learned from PPG-DaLiA, where the chest-ECG pulse was 42–187 BPM. It can only
+output about 53–170 BPM. Before this change a typed 200 read about 170, a typed 220 about 70, and
+a typed 35 at rest about 71 ("normal").
+
+**High pulses: a separate peak check.** `data_processing/peak_check.py` looks at the same 8 s
+PPG window up to 230 BPM. Only when the signal is clear (60% or more of the power in one narrow
+peak), the peak is above 165 BPM, it is not the 2nd harmonic of a normal pulse and, while moving,
+it is not the wrist's own rhythm, the watch uses that peak instead of the model. The model is not
+retrained, the features do not change, and the typed number still goes through the generated
+signal like any other case.
+
+**Low pulses: tried and stopped.** The same check down to 30 BPM was not safe on PPG-DaLiA:
+
+| Low side (peak below 55 BPM, clear signal) | Windows | Model error | Peak error | Peak off by >10 BPM |
+|---|---|---|---|---|
+| At rest | 1,642 | 3.9 BPM | 5.0 BPM | 8% (often half the real pulse: 70 read as 35) |
+| Moving | 172 | 20.9 BPM | 52.3 BPM | 98% |
+
+It would have shown false slow pulses (below 40 BPM in 84 windows, while the ECG was never below
+40), and the dataset has no real pulse below 42 BPM to show that a real slow pulse is read. So a
+pulse below about 50 BPM is **not detected**.
+
+| High side (peak above 165 BPM, clear signal) | Windows | Model error | Peak error | Worse than the model |
+|---|---|---|---|---|
+| At rest | 11 | 2.7 BPM | 0.5 BPM | 0 |
+| Moving | 35 | 2.1 BPM | 0.4 BPM | 0 |
+
+**PPG-DaLiA before and after** (all 15 subjects, 64,697 windows; the model had not seen the
+subject; the wearer answers "I'm OK" to every question):
+
+| | Before | After |
+|---|---|---|
+| Estimate error, all windows | 8.48 BPM | 8.48 BPM |
+| At rest / moving | 4.97 / 12.10 BPM | 4.97 / 12.10 BPM |
+| Windows changed by the peak check | | 46 (real pulse 165–174): error 2.3 → 0.5 BPM |
+| Questions at rest (13.4 h) | 0 | 0 |
+| Questions while moving (22.6 h) | 2 | 2 (the same two) |
+
+PPG-DaLiA has almost no pulse above 174 BPM in clear windows, so pulses of 175–220 BPM were
+checked only on generated signals.
+
+**Typed in جرّب حالتك** (the real page, a safe copy of the server with no real calls or
+messages; the watch reading after 20 s, and whether the wearer was asked within 60 s; empty
+"before" cells were not measured, and in the rows "75 / 80" and "130 / 140" the first value was
+measured before and the second after):
+
+| Typed | Still: before | Still: after | Exercise: before | Exercise: after |
+|---|---|---|---|---|
+| 30 | | 59, not asked | | 82, not asked |
+| 35 | 71, not asked | 71, not asked | 82 | 82, not asked |
+| 40 | | 50, not asked | | 83, not asked |
+| 45 | 51 | 50, not asked | 85 | 85, not asked |
+| 50 | | 52, not asked | | 82, not asked |
+| 55 | 53 | 57, not asked | 82 | 83, not asked |
+| 60 | | 57, not asked | | 83, not asked |
+| 75 / 80 | 76 | 82, not asked | 86 | 87, not asked |
+| 100 | | 99, not asked | | 99, not asked |
+| 120 | | 119, not asked | | 125, not asked |
+| 130 / 140 | 133, watched silently | 141, asked at 44 s | 136 | 142, not asked |
+| 160 | | 156, asked at 42 s | | 158, not asked |
+| 170 | 164, asked at 38 s | 171, asked at 43 s | 168, not asked | 173, not asked |
+| 180 | | 176, asked at 36 s | | 178, not asked (exercise limit 180) |
+| 190 | | 188, asked at 37 s | | 187, asked at 32 s |
+| 200 | | 196, asked at 35 s | | 197, asked at 45 s |
+| 210 | | 211, asked at 30 s | | 169–213, asked at 32 s |
+| 220 | about 70, not asked | 219, asked at 40 s | 94–169 | 219, asked at 32 s |
+
+**What is detected:** pulses of 50–220 BPM at rest, 100–220 BPM while walking or exercising, and a
+very high pulse of 180–220 BPM (it was read as about 170 or 70 before). **What is not detected:** a
+slow pulse below about 50 BPM (it reads as 50–70), and a pulse below about 100 BPM during exercise
+(it reads as about 82). The page only accepts the range that is read correctly.
 
 ---
 

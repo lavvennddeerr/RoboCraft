@@ -211,7 +211,7 @@
     <aside class="jury-panel custom-case">
       <span class="sim-label">جرّب حالتك:</span>
       <label class="sim-label" for="customBpm">النبض</label>
-      <input id="customBpm" type="number" min="35" max="220" step="1" placeholder="مثال: 130" />
+      <input id="customBpm" type="number" min="50" max="220" step="1" placeholder="مثال: 130" />
       <label class="sim-label" for="customMove">الحركة</label>
       <select id="customMove">
         <option value="0.012">ساكن</option>
@@ -222,6 +222,7 @@
       <button id="customStart" class="ctrl-btn">ابدأ</button>
       <div id="customResult" class="jury-result" role="status"></div>
       <small class="sim-disclaimer">تولّد الصفحة إشارة اصطناعية بهذا النبض وهذه الحركة وترسلها كل ثانيتين، فتمر في الكاشف والنموذج والوكيل كأي حالة أخرى. يبقى النبض كما هو حتى تضغط زراً آخر.</small>
+      <small id="customRange" class="sim-disclaimer">المدى الذي تقرؤه الساعة بشكل صحيح: من 50 إلى 220 وأنت ساكن، ومن 100 إلى 220 مع المشي أو التمرين. النبض الأبطأ من 50 لا تقرؤه الساعة (تظهره بين 50 و70 تقريباً)، لذلك لا يُقبل هنا.</small>
     </aside>
 
     <!-- لوحة التحكيم القديمة: مخفية (حلّت محلها "جرّب حالتك"، التي تمر في المسار الكامل) -->
