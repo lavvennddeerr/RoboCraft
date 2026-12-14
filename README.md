@@ -525,6 +525,76 @@ unzip it outside the project, then
 
 ---
 
+## How often the wearer is asked (normal daily activity)
+
+We replayed about 36 hours of PPG-DaLiA recordings (all 15 subjects, about 13 h at rest and
+23 h moving) through the detector. In each subject's replay, the watch-estimate model had not
+seen that subject. The wearer answered "I'm OK" to every question. We compared three rule sets:
+(a) the old fixed limits with no quiet watch, (b) the quiet watch, and (c) the quiet watch plus
+the personal gap rule. No rule was changed for this measurement.
+
+| Pulse source | Questions in 36 h | Per hour | (a) / (b) / (c) |
+|---|---|---|---|
+| Watch estimate | 2 | 0.06 | the same for all three |
+| Chest ECG (reference) | 4 | 0.11 | the same for all three |
+
+- Every question came from a forced check, which the quiet watch never delays. So the quiet watch
+  and the personal gap rule did not change the count. The gap rule started silent watches
+  (246 with the watch estimate, 48 with ECG) and none of them led to a question.
+- The recordings contain **no emergencies**, so every question here was unnecessary. These numbers
+  say nothing about how many real problems would be caught or missed, and they are not a
+  detection accuracy.
+
+**Known limitation: the lower limit of 50 after movement.** For 180 s after at least 45 s of
+exercise, the exercise limits (50–180 BPM) apply. A person whose normal sitting pulse is in the
+40s is then below the limit. Two of the questions above were caused this way: S1 and S12 had sat
+down 2–3 minutes after moving, at 42–45 BPM. Someone with a low resting pulse may be asked right
+after activity even though nothing is wrong. With ECG, the other two questions came from one
+subject (S5), whose pulse stays high through the recording (187 BPM on the stairs, 129 BPM at
+lunch). They came from the rule for repeated episodes: the 3rd and the 5th episode within an
+hour.
+
+---
+
+## Limitation: many windows have no usable pulse
+
+We replayed all 15 PPG-DaLiA subjects through the detector: 64,697 windows of 8 s, every 2 s.
+The watch pulse came from a model that had not seen that subject. **Only 43% of the windows
+showed a pulse.** For the rest:
+
+- **31% failed the quality check.** Every one failed for the same reason: no clear pulse in the
+  PPG (`ppg_concentration` below 0.20). None had broken values.
+- **26% passed the check but were still shown as "signal lost".** The page keeps that label until
+  the signal has been clear for 20 s in a row after a loss of 60 s or more. These windows are
+  still checked against the limits, so they can still raise a question.
+
+| Group | Failed the check | Shown as lost | Pulse shown |
+|---|---|---|---|
+| Rest | 19% | 16% | 65% |
+| Movement | 38% | 32% | 30% |
+| Sitting | 7% | 5% | 88% |
+| Working at a desk | 21% | 15% | 64% |
+| Lunch / Driving | 28% | 26% / 22% | 47% / 50% |
+| Cycling | 25% | 22% | 53% |
+| Walking / Stairs | 43% / 48% | 36% / 34% | 22% / 18% |
+| Table soccer | 53% | 45% | 3% |
+
+**The check is not too strict.** Compared with the chest-ECG pulse, the estimate in the windows
+it rejected would have been wrong by 12.9 BPM on average, and more than 10 BPM off in 45% of them.
+Accepted windows were wrong by 6.5 BPM (18%). At rest the gap is larger: 9.3 BPM (35%) for
+rejected windows and 3.4 BPM (7%) for accepted ones. Windows just under the limit
+(0.15–0.20) were already more than 10 BPM off in 42% of cases, so a lower limit would mainly show
+more wrong pulses. The "signal lost" label is also justified: the windows it hides were wrong by
+9.5 BPM (28%), against 4.6 BPM (11%) for windows with a steady clear signal.
+
+**What this means.** During rest the watch shows a pulse most of the time. During walking, stairs
+and hand games it often cannot, and the wearer sees "signal lost" instead of a number. The
+detector does not guess a pulse from a bad signal; after 60 s without one it asks whether the
+watch is on the wrist. A better pulse estimator during movement would help more than a lower
+limit. Like the numbers above, this comes from 15 people, one study and one watch.
+
+---
+
 ## Data statement
 
 - **Source.** PPG-DaLiA (Reiss et al., 2019), UCI Machine Learning Repository,
