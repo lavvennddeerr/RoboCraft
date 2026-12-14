@@ -58,6 +58,8 @@ class RealModelTypedReplyTests(unittest.TestCase):
             (facts(state="still", outside_by_bpm=8, signal_doubt="high", unclear_share=0.4), mild),
             (facts(state="still", outside_by_bpm=12, rising_bpm_per_min=7, change_in_episode_bpm=10,
                    seconds_outside=60), mild),
+            (facts(state="still", hr_bpm=105.0, side="inside", outside_by_bpm=0, rising_bpm_per_min=1,
+                   expected_bpm=70.0, gap_bpm=35.0, unexplained_gap=True, seconds_outside=40), mild),
             (facts(state="exercise", hr_bpm=190.0, limits=(50.0, 180.0), outside_by_bpm=10,
                    signal_doubt="high", unclear_share=0.4), ("light_movement", "signal_doubt", "nothing")),
         )

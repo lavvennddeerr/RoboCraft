@@ -69,11 +69,23 @@ class ContextFacts:
     # mean of the last 3 minus mean of the first 3; None: fewer than 6 readings yet).
     change_in_episode_bpm: float | None = None
     seconds_outside: float = 0.0  # how long the pulse has been outside the limits
+    # Only with a selected person (never for Default): the pulse their learned model expects from
+    # the wrist's movement now and over the last minutes, how far the latest clear reading is
+    # above it, and whether that gap is large enough to be watched although inside the limits.
+    expected_bpm: float | None = None
+    gap_bpm: float | None = None
+    unexplained_gap: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["limits"] = list(self.limits)
+        if self.expected_bpm is None:  # Default: exactly the facts as before
+            for key in PERSONAL_KEYS:
+                data.pop(key)
         return {key: round(value, 1) if isinstance(value, float) else value for key, value in data.items()}
+
+
+PERSONAL_KEYS = ("expected_bpm", "gap_bpm", "unexplained_gap")
 
 
 @dataclass(frozen=True)
@@ -145,6 +157,13 @@ class ContextTracker:
                 self._episode.append(self._recent[-1])  # this reading (add() came first)
         self._last_abnormal = time
 
+    def start_episode(self, time: datetime) -> None:
+        """A silent watch inside the limits (a large gap to the expected pulse): follow its readings
+        for "getting worse", without counting it as an episode outside the limits."""
+        self._episode.clear()
+        if self._recent:
+            self._episode.append(self._recent[-1])
+
     def episodes(self, now: datetime) -> int:
         while self._episodes and now - self._episodes[0] > HOUR:
             self._episodes.popleft()
@@ -208,7 +227,7 @@ class ContextTracker:
 
     def facts(
         self, now: datetime, activity: str, limits: tuple[float, float], outside_by: float,
-        since: datetime | None = None,
+        since: datetime | None = None, expected: float | None = None, gap_watch: bool = False,
     ) -> ContextFacts:
         latest = self._recent[-1] if self._recent else None
         hr = latest[1] if latest is not None else None
@@ -241,6 +260,9 @@ class ContextTracker:
             episodes_last_hour=self.episodes(now),
             change_in_episode_bpm=self.change_in_episode(since),
             seconds_outside=(now - since).total_seconds() if since is not None else 0.0,
+            expected_bpm=expected,
+            gap_bpm=clear - expected if expected is not None and clear is not None else None,
+            unexplained_gap=gap_watch,
         )
 
 
@@ -286,6 +308,36 @@ SYSTEM_MILD = (
 )
 
 
+# Added to SYSTEM_MILD only when a person is selected (Default keeps the prompt as it was).
+PERSONAL_NOTE = (
+    "\nThis wearer has a learned profile: expected_bpm is the pulse expected for this person from "
+    "their movement now and over the last minutes, and gap_bpm is how far the pulse is above it. "
+    "A pulse close to expected is not getting worse by itself."
+)
+
+SYSTEM_GAP = (
+    "You help a smartwatch avoid bothering its wearer. The pulse is INSIDE the limits, but "
+    "gap_bpm above the pulse expected for this person from their movement now and over the last "
+    "minutes (expected_bpm, learned from their own recordings). The watch is watching silently "
+    "and asks the wearer only if the gap is still there after the silent watch. Your only "
+    "question: is it getting worse NOW? Say check_now only when the facts show that: "
+    "rising_bpm_per_min of 5 or more, or change_in_episode_bpm of 8 or more. Otherwise say "
+    "watch_quietly.\n"
+    "Answer with JSON with exactly these keys: state (still, light_movement or recovery, as you "
+    "understand it), explained_by ('worsening' or 'steady'), verdict ('watch_quietly' or "
+    "'check_now'), reason (one short sentence).\n"
+    "Examples:\n"
+    '- gap_bpm 35, rising_bpm_per_min 1, change_in_episode_bpm 2 -> {"state": "still", '
+    '"explained_by": "steady", "verdict": "watch_quietly", "reason": "Higher than expected but '
+    'steady."}\n'
+    '- gap_bpm 35, rising_bpm_per_min 7, change_in_episode_bpm 10 -> {"state": "still", '
+    '"explained_by": "worsening", "verdict": "check_now", "reason": "The pulse keeps going up."}\n'
+    "The size of gap_bpm alone is not a reason either way, and being inside the limits is not a "
+    "reason to watch quietly: only rising_bpm_per_min and change_in_episode_bpm decide.\n"
+    "Do not diagnose."
+)
+
+
 def is_mild_at_rest(facts: ContextFacts) -> bool:
     """A little above the resting limit, with no forced-check rule: watched silently."""
     return facts.state in ("still", "light_movement") and facts.side == "above" and must_check_now(facts) is None
@@ -300,12 +352,14 @@ def is_worsening(facts: ContextFacts) -> str | None:
     return None
 
 
-def mild_judgement(facts: ContextFacts, judgement: Judgement | None) -> Judgement | None:
+def mild_judgement(facts: ContextFacts, judgement: Judgement | None, rules: bool = True) -> Judgement | None:
     """During the silent watch the judge may ask early only if code confirms it is getting worse.
 
     A missing, failed or invalid answer, or "check now" without worsening, keeps the watch going:
-    the wearer is still asked at the end of the watch if the pulse is still high."""
-    forced = must_check_now(facts)
+    the wearer is still asked at the end of the watch if the pulse is still high. rules=False for
+    a watch inside the limits (a gap to the expected pulse): the forced rules are about a pulse
+    outside the limits, and they apply as before as soon as it leaves them."""
+    forced = must_check_now(facts) if rules else None
     if forced is not None:
         return Judgement(facts.state, "check_now", forced, "code rule")
     if judgement is None:
@@ -326,10 +380,16 @@ def mild_judgement(facts: ContextFacts, judgement: Judgement | None) -> Judgemen
 def judge_with_llm(facts: ContextFacts, assistant) -> Judgement:
     """Ask the local LLM. Any missing or invalid answer means check_now (during the silent watch
     that "check_now" only counts when code confirms it is getting worse, see mild_judgement)."""
-    mild = is_mild_at_rest(facts)
+    mild = is_mild_at_rest(facts) or facts.unexplained_gap
     explanations = MILD_EXPLANATIONS if mild else EXPLANATIONS
+    if facts.unexplained_gap:
+        system = SYSTEM_GAP
+    elif mild:
+        system = SYSTEM_MILD + (PERSONAL_NOTE if facts.expected_bpm is not None else "")
+    else:
+        system = SYSTEM
     try:
-        answer = assistant.ask_json(SYSTEM_MILD if mild else SYSTEM, json.dumps(facts.to_dict()))
+        answer = assistant.ask_json(system, json.dumps(facts.to_dict()))
     except Exception:
         answer = None
     if not isinstance(answer, dict):

@@ -93,6 +93,9 @@ class DetectorConfig:
     # when code confirms it is getting worse. At or below persist_seconds: no silent watch.
     mild_watch_seconds: float = 120.0
     mild_recheck_seconds: float = 20.0
+    # With a selected person only: in that silent watch, a pulse close to what their learned
+    # model expects (within PersonalLimits.close_bpm) is watched silently up to this long instead.
+    close_watch_seconds: float = 240.0
     # How long the pulse must stay abnormal. 30 s keeps a demo short. Apple's own watch example
     # waits until the wearer has been inactive for 10 minutes, which is far fewer false alarms.
     persist_seconds: float = 30.0
@@ -116,6 +119,7 @@ class DetectorConfig:
             "persist_seconds", "gap_seconds", "signal_lost_seconds", "cooldown_seconds",
             "snooze_break_bpm", "recovery_seconds", "min_exercise_seconds",
             "ask_ahead_seconds", "hold_seconds", "mild_watch_seconds", "mild_recheck_seconds",
+            "close_watch_seconds",
         ):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")
@@ -129,6 +133,8 @@ class Reading:
     hr_bpm: float
     movement_g: float
     concentration: float
+    # The pulse the selected person's learned model expects now (None: Default, no person).
+    expected_bpm: float | None = None
 
     def __post_init__(self) -> None:
         if self.time.tzinfo is None:
@@ -162,6 +168,9 @@ class EmergencyDetector:
         self.profile = profile if profile is not None else config.patient_profile
         # judge(facts, episode) -> Judgement or None (pending). None: no judge, check at 30 s.
         self.judge = judge
+        # A selected person's PersonalLimits (close_bpm, gap_bpm); None = Default: none of the
+        # personal rules apply and the detector behaves exactly as without a person.
+        self.personal = None
         self.reset()
 
     def active_range(self) -> tuple[float, float]:
@@ -205,6 +214,14 @@ class EmergencyDetector:
         self._recovery_until: datetime | None = None  # exercise limits apply until then
         self._limits = self.active_range()
         self.activity = "rest"  # activity of the latest reading with a clear signal
+        self._expected: float | None = None  # the selected person's expected pulse, this window
+        self._gap_since: datetime | None = None  # start of a large gap inside the limits
+        self._gap_last: datetime | None = None
+
+    def set_personal(self, limits) -> None:
+        """Select a person's limits (None: Default). Any silent watch of a gap starts again."""
+        self.personal = limits
+        self._gap_since = self._gap_last = None
 
     def dismiss(self, now: datetime | None = None) -> None:
         """Close the open alert because the wearer said "I'm OK".
@@ -216,6 +233,7 @@ class EmergencyDetector:
         now = now or self._last_time
         self._open = False
         self._since = self._last_abnormal = self._unreadable_since = self._readable_since = None
+        self._gap_since = self._gap_last = None
         self._snooze_excess = self._last_excess
         self._quiet_until = (
             now + timedelta(seconds=self.config.cooldown_seconds) if now else None
@@ -240,6 +258,12 @@ class EmergencyDetector:
             raise ValueError("readings must arrive in time order")
         self._last_time = reading.time
         hr = reading.hr_bpm
+        self._expected = (
+            reading.expected_bpm
+            if self.personal is not None and reading.expected_bpm is not None
+            and math.isfinite(reading.expected_bpm)
+            else None
+        )
 
         quality = assess(reading.movement_g, reading.concentration, self.config.limits)
         if not self.config.require_quality and quality.reason == "no_clear_pulse":
@@ -266,7 +290,7 @@ class EmergencyDetector:
             self.context.add(reading.time, None, reading.movement_g, self.activity)
         self.facts = self.context.facts(
             reading.time, self.activity, self._limits,
-            self._last_excess if quality.reliable else 0.0, self._since,
+            self._last_excess if quality.reliable else 0.0, self._since, self._expected,
         )
 
         if self._open:
@@ -296,6 +320,14 @@ class EmergencyDetector:
         hr = reading.hr_bpm
         activity = self.activity
         excess = self._last_excess
+        # Only at rest: while moving the pulse is expected to be high, and just after exercise
+        # the forced "not coming down" rule already watches the pulse.
+        if excess <= 0 and self._expected is not None and activity == "rest":
+            gap_decision = self._watch_gap(reading)
+            if gap_decision is not None:
+                return gap_decision
+        if excess > 0 or activity != "rest":
+            self._gap_since = self._gap_last = None  # the limits (or exercise) decide from here
         if excess <= 0:
             if activity == "exercise":
                 # A fast pulse while moving is expected. Do not restart a resting-problem timer:
@@ -322,7 +354,9 @@ class EmergencyDetector:
             self._since = reading.time
         self._last_abnormal = reading.time
         self.context.note_abnormal(reading.time)
-        self.facts = self.context.facts(reading.time, activity, self._limits, excess, self._since)
+        self.facts = self.context.facts(
+            reading.time, activity, self._limits, excess, self._since, self._expected
+        )
 
         seconds = (reading.time - self._since).total_seconds()
         persist_seconds = self.active_persist_seconds()
@@ -331,7 +365,14 @@ class EmergencyDetector:
             and self.config.mild_watch_seconds > persist_seconds
             and is_mild_at_rest(self.facts)
         ):
-            return self._watch_silently(hr, seconds, persist_seconds, activity)
+            watch = self.config.mild_watch_seconds
+            gap = self.facts.gap_bpm
+            if self.personal is not None and gap is not None and abs(gap) <= self.personal.close_bpm:
+                watch = max(watch, self.config.close_watch_seconds)  # as this person expects
+            return self._watch_silently(
+                hr, seconds, persist_seconds, activity, watch,
+                end_text="still above the limit after {:.0f} s of silent watching",
+            )
         hold = False
         if seconds >= persist_seconds - self.config.ask_ahead_seconds:
             hold = self._watch_quietly()
@@ -342,38 +383,73 @@ class EmergencyDetector:
             return self._decision("alert", "persistent_abnormal_hr", hr, seconds, activity)
         return self._decision("watching", "abnormal_hr", hr, seconds, activity)
 
-    def _watch_silently(self, hr: float, seconds: float, persist_seconds: float, activity: str) -> Decision:
-        """A little above the resting limit: do not ask yet. The judge is asked again every
-        mild_recheck_seconds; its "check now" counts only when code confirms the pulse is getting
-        worse. Still high after mild_watch_seconds: ask once. Back in range: never asked."""
+    def _watch_gap(self, reading: Reading) -> Decision | None:
+        """A selected person, not moving, pulse inside the limits but far above what their model
+        expects: watched silently like a pulse a little over the limit. None: no such gap now.
+
+        A dip below the gap shorter than gap_seconds does not restart the watch. The forced rules
+        are about the limits: as soon as the pulse leaves them, the usual checks take over."""
+        time, hr = reading.time, reading.hr_bpm
+        snoozed = self._quiet_until is not None and time < self._quiet_until
+        gap = hr - self._expected
+        if snoozed or gap < self.personal.gap_bpm:
+            if (
+                not snoozed and self._gap_since is not None and self._gap_last is not None
+                and (time - self._gap_last).total_seconds() <= self.config.gap_seconds
+            ):
+                seconds = (time - self._gap_since).total_seconds()
+                return self._decision("watching", "watching_gap", hr, seconds, self.activity)
+            self._gap_since = self._gap_last = None
+            return None
+        if self._gap_since is None:
+            self._gap_since = time
+            self.context.start_episode(time)
+        self._gap_last = time
+        self._since = self._last_abnormal = None  # not an episode outside the limits
+        self.facts = self.context.facts(
+            time, self.activity, self._limits, 0.0, self._gap_since, self._expected, gap_watch=True
+        )
+        seconds = (time - self._gap_since).total_seconds()
+        return self._watch_silently(
+            hr, seconds, self.active_persist_seconds(), self.activity,
+            self.config.mild_watch_seconds, episode=self._gap_since, rules=False,
+            end_text="still far above the pulse expected for this person after {:.0f} s of silent watching",
+            watching="watching_gap", alert="unexplained_gap",
+        )
+
+    def _watch_silently(
+        self, hr: float, seconds: float, persist_seconds: float, activity: str, watch_seconds: float,
+        end_text: str, episode: datetime | None = None, rules: bool = True,
+        watching: str = "watching_silently", alert: str = "persistent_abnormal_hr",
+    ) -> Decision:
+        """Do not ask yet. The judge is asked again every mild_recheck_seconds; its "check now"
+        counts only when code confirms the pulse is getting worse. Still there after
+        watch_seconds: ask once. Back in range (or back to expected): never asked."""
         facts = self.facts
+        episode = episode if episode is not None else self._since
         answer = None
         first_ask = max(0.0, persist_seconds - self.config.ask_ahead_seconds)
         if self.judge is not None and seconds >= first_ask:
             step = self.config.mild_recheck_seconds
             round_number = int((seconds - first_ask) // step) if step > 0 else 0
             try:
-                answer = self.judge(facts, (self._since, round_number))
+                answer = self.judge(facts, (episode, round_number))
             except Exception:
                 answer = None  # a broken judge never makes the watch ask early
-        decided = mild_judgement(facts, answer)
+        decided = mild_judgement(facts, answer, rules)
         if decided is not None:
-            self._record(decided, facts)
+            self._record(decided, facts, episode)
         if seconds >= persist_seconds and decided is not None and decided.verdict == "check_now":
             self._open = True
-            return self._decision("alert", "persistent_abnormal_hr", hr, seconds, activity)
-        if seconds >= self.config.mild_watch_seconds:
+            return self._decision("alert", alert, hr, seconds, activity)
+        if seconds >= watch_seconds:
             self._record(
-                Judgement(
-                    facts.state, "check_now",
-                    f"still above the limit after {self.config.mild_watch_seconds:.0f} s of silent watching",
-                    "code rule",
-                ),
-                facts,
+                Judgement(facts.state, "check_now", end_text.format(watch_seconds), "code rule"),
+                facts, episode,
             )
             self._open = True
-            return self._decision("alert", "persistent_abnormal_hr", hr, seconds, activity)
-        return self._decision("watching", "watching_silently", hr, seconds, activity)
+            return self._decision("alert", alert, hr, seconds, activity)
+        return self._decision("watching", watching, hr, seconds, activity)
 
     def _watch_quietly(self) -> bool:
         """Ask the judge about this episode; True when it may still be watched quietly.
@@ -404,10 +480,10 @@ class EmergencyDetector:
         self._record(decided, facts)
         return decided.verdict == "watch_quietly"
 
-    def _record(self, judgement: Judgement, facts: ContextFacts) -> None:
+    def _record(self, judgement: Judgement, facts: ContextFacts, episode: datetime | None = None) -> None:
         """Keep the latest decision with the very facts it used (shown on the watch page)."""
         self.judgement, self.judgement_facts = judgement, facts
-        self._judged_episode = self._since
+        self._judged_episode = episode if episode is not None else self._since
 
     def _unreadable(self, time: datetime, reason: str, hr: float) -> Decision:
         if self._unreadable_since is None:

@@ -260,7 +260,12 @@ class TriageAssistant:
         timeline = " → ".join(f"{value:.0f}" for value in alert.trend_bpm[-5:])
         if not timeline:
             timeline = f"{alert.hr_bpm:.0f}"
-        if alert.safe_range is None:
+        if alert.reason == "unexplained_gap" and alert.expected_bpm is not None:
+            baseline = (
+                f"Inside the limits, but about {alert.hr_bpm - alert.expected_bpm:.0f} BPM above the "
+                f"{alert.expected_bpm:.0f} BPM expected for this person's movement (learned model)."
+            )
+        elif alert.safe_range is None:
             baseline = "Standard detector limits."
         elif alert.baseline_kind == "calibrated":
             baseline = (
@@ -511,12 +516,18 @@ class TriageAssistant:
             return "it says the pulse is above the range, but it is below"
         if side == "above the safe range" and re.search(r"\b(below|low|under)\b", words):
             return "it says the pulse is below the range, but it is above"
+        if side.startswith("inside") and re.search(
+            r"\b(outside|above|below|over|under|beyond)\s+(the\s+)?(safe\s+)?(range|limits?)\b", words
+        ):
+            return "it says the pulse is outside the range, but it is inside"
         return None
 
     @staticmethod
     def _alert_labels(alert: AlertInfo) -> dict[str, str]:
         """The alert as words, without any number, for prompts that must not echo numbers."""
-        if alert.safe_range is None:
+        if alert.reason == "unexplained_gap" and alert.expected_bpm is not None:
+            side = "inside the safe range but well above the pulse expected for this person's movement"
+        elif alert.safe_range is None:
             side = "outside the safe range"
         elif alert.hr_bpm < alert.safe_range[0]:
             side = "below the safe range"
@@ -559,6 +570,11 @@ class TriageAssistant:
             if alert.baseline_kind == "calibrated" and alert.safe_range is not None
             else "standard monitoring thresholds"
         )
+        if alert.reason == "unexplained_gap" and alert.expected_bpm is not None:
+            baseline = (
+                f"inside the limits, about {alert.hr_bpm - alert.expected_bpm:.0f} BPM above the "
+                f"{alert.expected_bpm:.0f} BPM expected for this person's movement"
+            )
         trend = " -> ".join(f"{value:.0f}" for value in alert.trend_bpm[-5:])
         return (
             f"Heart rate {alert.hr_bpm:.0f} BPM "

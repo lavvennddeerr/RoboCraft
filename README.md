@@ -20,6 +20,9 @@ The system consists of four main components:
 - Extracts PPG and motion-related features.
 - Assesses signal quality and resting-state conditions.
 - Estimates heart rate (BPM) using a trained `scikit-learn` model.
+- Learns, per person, the pulse expected from their wrist movement now and over the last minutes
+  (`data_processing/personal_pulse.py`, trained on the public PPG-DaLiA recordings; see
+  [Personal expected pulse](#personal-expected-pulse-person-selector)).
 
 ### 2. Emergency Detection
 **File:** `ai_agent/detector.py`
@@ -38,6 +41,9 @@ The system consists of four main components:
   forced cases are asked once after 30 s, as before.
 - Supports personalized resting heart-rate ranges and persistence settings through `PatientProfile`,
   learned automatically in patient mode (`ai_agent/calibration.py`).
+- With a person selected (S1–S15, `ai_agent/personal.py`): the gap between the actual pulse and the
+  pulse that person's learned model expects goes to the alert logic and the LLM judge. **Default**
+  behaves exactly as without it. The fixed limits and the forced cases stay the same for everyone.
 
 ### 3. Emergency Agent & Human Approval
 **Files:** `ai_agent/agent.py`, `ai_agent/planner.py`, `ai_agent/approval.py`, `ai_agent/interaction.py`, `ai_agent/ntfy_approval.py`
@@ -84,6 +90,7 @@ Live-Guard-AI/
 │   ├── live_tools.py
 │   ├── models.py
 │   ├── ntfy_approval.py
+│   ├── personal.py
 │   ├── planner.py
 │   ├── simulator.py
 │   ├── settings.py
@@ -92,6 +99,7 @@ Live-Guard-AI/
 ├── data_processing/
 │   ├── features.py
 │   ├── hr_estimator.py
+│   ├── personal_pulse.py
 │   ├── preprocessing.py
 │   ├── replay.py
 │   ├── signal_quality.py
@@ -103,7 +111,9 @@ Live-Guard-AI/
 │
 ├── models/
 │   ├── hr_model.joblib
-│   └── metrics.json
+│   ├── metrics.json
+│   ├── personal_pulse.joblib
+│   └── personal_metrics.json
 │
 ├── smartwatch_simulator/
 │   ├── index.html
@@ -133,7 +143,8 @@ Live-Guard-AI/
 - **Python 3.13** (3.12 also works), or Docker Desktop instead of Python.
 - The packages in [requirements.txt](requirements.txt), installed by `pip` below: `numpy`,
   `scipy`, `scikit-learn`, `joblib`, `python-dotenv`, `twilio`. The trained heart-rate model
-  (`models/hr_model.joblib`) is in the repository; nothing has to be trained or downloaded.
+  (`models/hr_model.joblib`) and the per-person expected-pulse models
+  (`models/personal_pulse.joblib`) are in the repository; nothing has to be trained or downloaded.
 - A browser (Chrome, Edge or Firefox) and an internet connection for the hospital map
   (OpenStreetMap). Without internet the agent still runs and reports that no hospital was found.
 - **Optional:** [Ollama](https://ollama.com) with the `qwen2.5:3b` model (about 2 GB on disk) for the
@@ -305,7 +316,7 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 python -m unittest discover -s tests -t .
 ```
 
-The project includes **381 unit tests**; the run ends with `OK (skipped=6)`. They need neither
+The project includes **406 unit tests**; the run ends with `OK (skipped=6)`. They need neither
 internet nor Ollama, and they send nothing. The 6 skipped tests check typed replies, the
 situation reading and the model's wording against the real local model; with Ollama running and the LLM settings in
 `.env`, run them with:
@@ -340,7 +351,7 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 | محاكاة نبض خطر (on the watch) or the side (SOS) button | Same as the row above | Same as the row above |
 | إعادة ضبط | Back to normal mode and resting data | |
 
-**Reading the situation** (the eight buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
+**Reading the situation** (the nine buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
 الحالة** next to the watch shows the facts the code computes now and, when an episode reaches the
 check, what decided it: the LLM, the code rules (قواعد الكود), or the safe fallback (بديل آمن).
 Under **سُجّل فقط، ولم يُسأل مرتديها** it lists the last times the wearer was deliberately not asked.
@@ -354,6 +365,7 @@ each, on generated signals:
 | تمرين ثم تعافٍ طبيعي | 1 min of hard exercise, then rest | No check; the panel shows the pulse coming down as expected |
 | تمرين ثم نبض لا ينخفض | 1 min of hard exercise, then the pulse stays at about 145–150 at rest | Code rule "not coming down after exercise": check 1 min after exercise stops, plus 30 s |
 | نبض يرتفع بسرعة أثناء السكون | Still; from about 100 BPM rising 18–25 BPM per minute | Code rule "rising fast at rest": check at 30 s, never watched quietly |
+| نبض أعلى من المتوقع لهذا الشخص (داخل الحدود) | Still; 102–110 BPM, inside the 40–120 limits | Default: never asked (as before). With a person selected: if it is 20 BPM or more above what their model expects (their own limit: see the table below), silent watch and one question at 120 s; for S5 and S6, whose expected resting pulse is about 96 and 82, it is normal: never asked. Measured without the LLM on generated signals, one run per person: asked at 140 s (120 s of watch) for the 13 other people |
 | نبض فوق الحد قليلاً ويزداد ببطء | Still; from about 122 BPM rising 6–8 BPM per minute (below the forced 10), up to 137 | Getting worse: the LLM says "check now" and code confirms (still rising 5 BPM per minute or more, or 8 BPM higher than at the start), so the wearer is asked early: at 58–80 s (3 of 3 runs). Without the LLM: at 120 s |
 | الساعة مرتخية (شك في الإشارة) | 127–133 BPM, still; the pulse is lost for 6–8 s now and then | Signal doubt shown; silent watch, asked once at 120 s (3 of 3 runs) |
 | نوبات متكررة | Three short spikes over the limit (14 s each), then it stays over | Episode count rises; on the 4th episode, code rule "4 episodes in the last hour": check at 30 s |
@@ -415,6 +427,123 @@ The usual resting BPM must be between 48 and 112.
 Run the exercise case after the alert case, or press **إعادة ضبط** in between: right after exercise
 the exercise limits still apply, so a high resting rate is checked only once it is clear that the
 pulse is not coming down (about 1.5 minutes after exercise stops).
+
+---
+
+## Personal expected pulse (Person selector)
+
+The selector **الشخص** under the mode buttons picks **Default** or one of 15 people, S1–S15. Each is
+an anonymised subject of the public PPG-DaLiA dataset; we use no personal data of our own. For the
+selected person, the page shows the actual pulse, the pulse their model expects from the wrist's
+movement, and the difference. The simulator's **وضع طبيعي (راحة)** button then generates that
+person's expected resting pulse (for example about 48 BPM for S1, 96 for S5) instead of a random
+58–80.
+
+**What is learned.** For each subject, a small model predicts the pulse expected from the wrist
+accelerometer only: how much the wrist moves now, its average over the last 30 s, 2 min and
+10 min, the share of the last 5 minutes spent moving, and the time since it last moved (up to
+10 minutes). Its target is the dataset's chest-ECG pulse. Never the pulse itself, and never age,
+weight or gender. A general model is trained on the other 14 subjects; the personal model is
+trained on the person's own data, with the general model's estimate as one more input, so it
+learns how this person differs.
+
+**How it was judged** (rule fixed before any result): each recording is cut into 4 time blocks,
+and each block is held out in turn; training never uses it or the 2 minutes on either side. A
+person's model is kept only if its error on the held-out blocks is lower than the general
+model's; otherwise that person uses the general model. The feature counts as better only if the
+average error is lower AND the personal model wins for at least 10 of the 15 subjects.
+
+**Result** (mean absolute error in BPM on held-out time blocks; lower is better):
+
+| Subject | Windows | General | Personal | Used | Close / large gap |
+|---|---|---|---|---|---|
+| S1 | 4603 | 13.97 | 9.78 | personal | ±6.4 / +20 |
+| S2 | 4099 | 8.68 | 8.03 | personal | ±5.5 / +20 |
+| S3 | 4367 | 7.92 | 9.79 | general (personal not better) | ±6.9 / +20 |
+| S4 | 4572 | 8.42 | 8.22 | personal | ±6.2 / +20 |
+| S5 | 4649 | 38.50 | 11.92 | personal | ±9.4 / +25.1 |
+| S6 | 2622 | 31.79 | 17.52 | personal | ±16.4 / +34.6 |
+| S7 | 4668 | 8.83 | 10.95 | general (personal not better) | ±6.2 / +20 |
+| S8 | 4037 | 12.79 | 8.95 | personal | ±8.5 / +20 |
+| S9 | 4277 | 9.06 | 9.10 | general (personal not better) | ±5 / +20 |
+| S10 | 5321 | 9.41 | 9.34 | personal | ±5.4 / +20 |
+| S11 | 4521 | 18.22 | 14.71 | personal | ±18 / +35.4 |
+| S12 | 3954 | 20.19 | 10.58 | personal | ±8.5 / +20 |
+| S13 | 4565 | 9.96 | 10.28 | general (personal not better) | ±5 / +20 |
+| S14 | 4476 | 8.39 | 10.05 | general (personal not better) | ±5 / +20 |
+| S15 | 3966 | 12.07 | 11.18 | personal | ±6.6 / +20 |
+| **Average** | | **14.55** | **10.69** | | |
+
+The personal model wins for 10 of 15 subjects, exactly the minimum the rule asks for.
+Most of the gain comes from five people whose pulse is far from the others' (S1, S5, S6, S11, S12;
+S5's and S6's median pulse over the whole recording is about 121 BPM, S12's about 60 when still).
+For 8 of the other 10 subjects the two models are within 2 BPM of each other, in either direction. An earlier version of the inputs (no floor on movement, time
+since moving up to 30 minutes) scored 14.48 vs 10.37 with the same rule and the same 10 wins; we
+changed it because in the simulator it expected only 50 BPM at rest for S1 when no movement
+history existed yet, not because of these scores. (S1 really does reach about 50 BPM when very
+still; the change mainly keeps the inputs within what the recordings contain.)
+
+**How it changes the alerts** (with a person selected; Default is unchanged):
+
+- **Large unexplained gap, inside the limits.** At rest (not moving, and not in the 3 minutes after
+  exercise), a pulse that is at least that person's "large gap" above the expected one starts the
+  same silent watch as a pulse a little over the limit: never asked if it comes back, one question
+  after 120 s if it stays. The LLM judge gets `expected_bpm` and `gap_bpm` and its own question
+  ("is it getting worse?"); its early "check now" counts only when code confirms the pulse is still
+  rising (5 BPM per minute or more) or 8 BPM higher than at the start. The large gap is the 97.5th
+  percentile of how far that person's pulse was above the model's expectation in their held-out
+  blocks while not moving, at least 20 BPM. Only a gap ABOVE the expected pulse counts: a pulse
+  far below it is shown but not watched, because the watch's estimate is least reliable there.
+- **A little over the resting limit, close to expected.** A pulse within the person's "close"
+  band (the median held-out error while not moving, at least 5 BPM) of what their model expects
+  is watched silently up to 240 s instead of 120 s, as long as it stays close. In practice this
+  rarely shows: only S5's expected resting pulse comes near 120, and after exercise the expected
+  pulse falls within minutes. In one generated run for S5 it lengthened the watch from 120 s to
+  128 s.
+- **Unchanged for everyone:** the 40–120 BPM and exercise limits, the forced checks at 30 s
+  (below the lower limit, 20 BPM or more outside, rising fast at rest, not coming down after
+  exercise, 3rd episode in an hour), the question, the help option, the no-answer path and the
+  contact's approval. A gap alert tells the contact the pulse was inside the limits but above
+  what was expected for this person; the model's sentence is rejected if it says otherwise.
+
+With `qwen2.5:3b`, 5 runs each on fixed facts: a steady large gap stayed silent 10/10 (still and
+light movement), a worsening one was asked early 5/5. Through the simulator for S1, 3 runs each:
+a steady 105 BPM was asked at 120 s, a pulse climbing 7 BPM per minute was asked at 42–100 s,
+and one that came back to rest was never asked.
+
+**Limits of this evidence.** The models learned from 15 people doing the PPG-DaLiA protocol for
+about 2.5 hours each; one recording is not a person's whole life, and a time block can hold an
+activity the model never saw for that person. The actual pulse on the watch is the watch's own
+estimate (see `models/metrics.json` for its error), not the chest ECG the models were trained
+on, so a gap can also come from a wrong estimate. Nobody in the dataset had an emergency: these
+numbers show how well the expected pulse is predicted, not how many real problems would be found.
+
+**Retrain** (only needed after changing `data_processing/personal_pulse.py`): download PPG-DaLiA,
+unzip it outside the project, then
+`python -m data_processing.personal_pulse "path/to/PPG_FieldStudy"`. It rewrites
+`models/personal_pulse.joblib` and `models/personal_metrics.json` and prints the table above.
+
+---
+
+## Data statement
+
+- **Source.** PPG-DaLiA (Reiss et al., 2019), UCI Machine Learning Repository,
+  doi:10.24432/C53890, licence CC BY 4.0: wrist PPG and accelerometer, chest-ECG reference pulse
+  and activity labels for 15 anonymised subjects (S1–S15) during everyday activities.
+- **Used for.** The heart-rate estimator (`data_processing/train_hr_model.py`, wrist PPG and
+  accelerometer to pulse) and the personal expected pulse (`data_processing/personal_pulse.py`,
+  wrist accelerometer to pulse). The replay and detector-evaluation tools read it too.
+- **Not used.** The questionnaire (age, gender, height, weight, skin type, sport). The subject
+  files contain it, but our code takes only the wrist signals, the reference pulse and the
+  activity labels from them; no model or file in this repository contains any of it.
+- **What is in the repository.** Only trained models and error numbers per subject number. No raw
+  recordings, no signals, no subject details. The dataset and any cache made from it stay outside
+  the project folder (`*.npz` is ignored by git and Docker).
+- **No real people.** The simulator generates synthetic signals; "S1"–"S15" are dataset subject
+  numbers, not users. No data of team members or anyone else was collected.
+- **Known gaps.** 15 adults in one study in Germany; S6's recording is shorter than the others
+  (2,622 windows). The models have not been tested on other people, other watches or medical
+  conditions.
 
 ---
 

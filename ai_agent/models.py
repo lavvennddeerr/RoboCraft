@@ -115,18 +115,27 @@ class AlertInfo:
     baseline_kind: str = "normal"
     trend_bpm: tuple[float, ...] = ()
     activity: str = "rest"  # "rest", "exercise" or "recovery": which limits were broken
+    # With a selected person: the pulse their learned model expected (reason "unexplained_gap":
+    # inside the limits, but far above it).
+    expected_bpm: float | None = None
 
     def describe(self) -> str:
+        doing = {
+            "exercise": "during exercise",
+            "recovery": "just after exercise",
+        }.get(self.activity, "at rest")
+        if self.reason == "unexplained_gap" and self.expected_bpm is not None:
+            return (
+                f"heart rate about {self.hr_bpm:.0f} BPM {doing}, inside the limits but about "
+                f"{self.hr_bpm - self.expected_bpm:.0f} BPM above the {self.expected_bpm:.0f} BPM "
+                f"expected for this person's movement, for {self.seconds_abnormal:.0f} s"
+            )
         if self.safe_range is not None:
             low_bpm, high_bpm = self.safe_range
             kind = "patient safe range" if self.activity == "rest" else "safe range for exercise"
             range_text = f"{kind} ({low_bpm:.0f}-{high_bpm:.0f} BPM)"
         else:
             range_text = "the safe range"
-        doing = {
-            "exercise": "during exercise",
-            "recovery": "just after exercise",
-        }.get(self.activity, "at rest")
         return (
             f"heart rate about {self.hr_bpm:.0f} BPM {doing}, "
             f"outside {range_text} for {self.seconds_abnormal:.0f} s"
