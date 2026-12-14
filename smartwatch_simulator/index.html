@@ -196,6 +196,11 @@
       <span class="sim-label">اختر الوضع:</span>
       <button id="modeNormalBtn" class="ctrl-btn">عادي (40–120 BPM)</button>
       <button id="modePatientBtn" class="ctrl-btn">مريض (معايرة تلقائية)</button>
+      <label class="sim-label" for="personSelect">الشخص (نبض متوقع تعلّمه نموذج من PPG-DaLiA):</label>
+      <select id="personSelect" class="ctrl-select">
+        <option value="default">Default (الافتراضي: كما هو اليوم)</option>
+      </select>
+      <div id="personPulse" class="person-pulse" hidden></div>
       <span class="sim-label">بيانات حساسات اصطناعية:</span>
       <button id="simNormalBtn" class="ctrl-btn">وضع طبيعي (راحة)</button>
       <button id="simExerciseBtn" class="ctrl-btn">تمرين رياضي (نبض مرتفع + حركة)</button>
@@ -208,6 +213,7 @@
       <button id="ctxRecoveryStuck" class="ctrl-btn danger">تمرين ثم نبض لا ينخفض</button>
       <button id="ctxRising" class="ctrl-btn danger">نبض يرتفع بسرعة أثناء السكون</button>
       <button id="ctxCreeping" class="ctrl-btn">نبض فوق الحد قليلاً ويزداد ببطء</button>
+      <button id="ctxAboveExpected" class="ctrl-btn">نبض أعلى من المتوقع لهذا الشخص (داخل الحدود)</button>
       <button id="ctxLoose" class="ctrl-btn">الساعة مرتخية (شك في الإشارة)</button>
       <button id="ctxRepeated" class="ctrl-btn danger">نوبات متكررة</button>
       <small class="sim-disclaimer">بيانات مولّدة؛ لا يوجد اتصال بساعة حقيقية. المكالمات تجريبية فقط.</small>

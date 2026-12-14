@@ -339,10 +339,55 @@ function applySnapshot(snapshot) {
   renderContactPanel(snapshot);
   renderAgentPanel(snapshot.agent);
   renderContextPanel(snapshot.context);
+  renderPerson(snapshot.person);
 
   if (snapshot.error) showError(new Error(snapshot.error));
   if (snapshot.audit_error) showError(new Error(snapshot.audit_error));
 }
+
+// The "Person" selector and expected vs actual pulse (textContent only; no subject details).
+function renderPerson(person) {
+  const select = document.getElementById("personSelect");
+  const box = document.getElementById("personPulse");
+  if (!person || !person.available) {
+    select.disabled = true;
+    box.hidden = true;
+    return;
+  }
+  select.disabled = false;
+  if (select.options.length !== person.options.length + 1) {
+    while (select.options.length > 1) select.remove(1);
+    person.options.forEach((option) => {
+      const item = document.createElement("option");
+      item.value = option.id;
+      item.textContent = option.uses === "personal"
+        ? `${option.id} (نموذج شخصي)`
+        : `${option.id} (نموذج عام: الشخصي لم يكن أفضل)`;
+      select.appendChild(item);
+    });
+  }
+  const chosen = person.selected;
+  if (document.activeElement !== select) select.value = chosen ? chosen.id : "default";
+  vitals.setRest(chosen && chosen.resting_expected_bpm ? chosen.resting_expected_bpm : vitals.defaultRest);
+  if (!chosen) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const fmt = (value) => (value === null || value === undefined ? "—" : `${Math.round(value)}`);
+  const gap = chosen.gap_bpm === null ? "—" : `${chosen.gap_bpm >= 0 ? "+" : ""}${Math.round(chosen.gap_bpm)}`;
+  const error = chosen.held_out_mae_bpm
+    ? (chosen.uses === "personal" ? chosen.held_out_mae_bpm.personal : chosen.held_out_mae_bpm.general)
+    : null;
+  box.textContent =
+    `النبض الفعلي ${fmt(chosen.actual_bpm)} • المتوقع لـ ${chosen.id} من حركته ${fmt(chosen.expected_bpm)}` +
+    ` • الفرق ${gap} BPM. قريب من المتوقع: ضمن ±${chosen.close_bpm}؛ فجوة كبيرة: +${chosen.gap_limit_bpm} أو أكثر` +
+    (error !== null ? ` (خطأ النموذج على بيانات لم يرها: ${error.toFixed(1)} BPM في المتوسط)` : "");
+}
+
+document.getElementById("personSelect").addEventListener("change", (event) => {
+  postJson("/api/person", { person: event.target.value }).catch(showError);
+});
 
 function renderContactPanel(snapshot) {
   const panel = document.getElementById("contactPanel");
@@ -488,6 +533,11 @@ function fillFactList(list, facts) {
     ["الشك في الإشارة", `${DOUBT_NAMES[facts.signal_doubt] || facts.signal_doubt}` +
       ` (${Math.round(facts.unclear_share * 100)}% غير واضح)`],
     ["النوبات في آخر ساعة", String(facts.episodes_last_hour)],
+    ...(facts.expected_bpm === undefined || facts.expected_bpm === null ? [] : [
+      ["المتوقع لهذا الشخص", `${Math.round(facts.expected_bpm)} BPM` +
+        (facts.gap_bpm === null ? "" : ` • الفرق ${facts.gap_bpm >= 0 ? "+" : ""}${Math.round(facts.gap_bpm)}`) +
+        (facts.unexplained_gap ? " • فجوة كبيرة غير مفسَّرة" : "")],
+    ]),
     ["مدة الخروج عن الحدود", `${Math.round(facts.seconds_outside || 0)} ثانية` +
       (facts.change_in_episode_bpm === null || facts.change_in_episode_bpm === undefined ? ""
         : ` • التغيّر منذ بدايتها ${Math.round(facts.change_in_episode_bpm)} BPM`)],
@@ -571,6 +621,8 @@ const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * M
 class Vitals {
   constructor() {
     this.rest = rand(58, 80);
+    this.defaultRest = this.rest; // Default: a random resting pulse, as before
+    this.scenario = "rest";
     this.hr = this.rest;
     this.base = this.rest;
     this.tau = 20;
@@ -594,7 +646,15 @@ class Vitals {
     this.fill(8);
   }
 
+  // With a selected person, "rest" is that person's own expected resting pulse.
+  setRest(value) {
+    if (Math.abs(this.rest - value) < 0.5) return;
+    this.rest = value;
+    if (this.scenario === "rest") this.base = value;
+  }
+
   setScenario(name) {
+    this.scenario = name;
     this.ramp = 0;
     this.loose = false;
     if (name === "rest") {
@@ -649,6 +709,11 @@ class Vitals {
       this.rampTo = 137;
       this.moveTarget = 0.012;
       this.tau = 3;
+    } else if (name === "aboveExpected") {
+      // still wrist, inside the 40-120 limits, but far above a typical resting pulse
+      this.base = rand(102, 110);
+      this.moveTarget = 0.012;
+      this.tau = 6;
     } else if (name === "loose") {
       this.base = rand(127, 133);
       this.moveTarget = 0.012;
@@ -766,6 +831,7 @@ const CONTEXT_SCENARIOS = {
   ctxRecoveryStuck: [["hardExercise", 60], ["stuck", 0]],
   ctxRising: [["rest", 6], ["rising", 0]],
   ctxCreeping: [["creeping", 0]],
+  ctxAboveExpected: [["rest", 20], ["aboveExpected", 0]],
   ctxLoose: [["loose", 0]],
   ctxRepeated: [["mild", 14], ["rest", 26], ["mild", 14], ["rest", 26], ["mild", 14], ["rest", 26], ["mild", 0]],
 };

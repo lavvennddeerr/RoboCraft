@@ -1,0 +1,188 @@
+{
+  "dataset": "PPG-DaLiA (CC BY 4.0), doi:10.24432/C53890; 15 anonymised subjects",
+  "what": "pulse expected from wrist movement and recent activity; error in BPM on held-out time blocks",
+  "inputs": [
+    "movement_g",
+    "movement_30s",
+    "movement_2min",
+    "movement_10min",
+    "share_moving_5min",
+    "minutes_since_moving"
+  ],
+  "evaluation": "4 contiguous time blocks per subject, 120 s purge on each side",
+  "rule": "personal kept if its held-out error is lower than the general model's; better overall if the average is lower and it wins for at least 10 subjects",
+  "average_held_out_mae_bpm": {
+    "general": 14.54615596204389,
+    "personal": 10.692685415787189,
+    "own_data_only": 10.847851873656367
+  },
+  "personal_wins": 10,
+  "overall_better": true,
+  "per_subject": {
+    "S1": {
+      "windows": 4603,
+      "held_out_mae_bpm": {
+        "general": 13.967924164855795,
+        "personal": 9.77883472196739,
+        "own_data_only": 10.170237840190799
+      },
+      "uses": "personal",
+      "close_bpm": 6.4,
+      "gap_bpm": 20.0
+    },
+    "S2": {
+      "windows": 4099,
+      "held_out_mae_bpm": {
+        "general": 8.67825275405622,
+        "personal": 8.027562649846828,
+        "own_data_only": 8.025008128947466
+      },
+      "uses": "personal",
+      "close_bpm": 5.5,
+      "gap_bpm": 20.0
+    },
+    "S3": {
+      "windows": 4367,
+      "held_out_mae_bpm": {
+        "general": 7.916533403027899,
+        "personal": 9.793225743313053,
+        "own_data_only": 9.973837511505353
+      },
+      "uses": "general",
+      "close_bpm": 6.9,
+      "gap_bpm": 20.0
+    },
+    "S4": {
+      "windows": 4572,
+      "held_out_mae_bpm": {
+        "general": 8.417054096125408,
+        "personal": 8.219425219818788,
+        "own_data_only": 8.458219647227168
+      },
+      "uses": "personal",
+      "close_bpm": 6.2,
+      "gap_bpm": 20.0
+    },
+    "S5": {
+      "windows": 4649,
+      "held_out_mae_bpm": {
+        "general": 38.50078821220625,
+        "personal": 11.922233582950648,
+        "own_data_only": 12.267541721376732
+      },
+      "uses": "personal",
+      "close_bpm": 9.4,
+      "gap_bpm": 25.1
+    },
+    "S6": {
+      "windows": 2622,
+      "held_out_mae_bpm": {
+        "general": 31.788594055046932,
+        "personal": 17.52341955560943,
+        "own_data_only": 17.84734051324144
+      },
+      "uses": "personal",
+      "close_bpm": 16.4,
+      "gap_bpm": 34.6
+    },
+    "S7": {
+      "windows": 4668,
+      "held_out_mae_bpm": {
+        "general": 8.826934668403517,
+        "personal": 10.95262539828695,
+        "own_data_only": 10.907447648681638
+      },
+      "uses": "general",
+      "close_bpm": 6.2,
+      "gap_bpm": 20.0
+    },
+    "S8": {
+      "windows": 4037,
+      "held_out_mae_bpm": {
+        "general": 12.790714770929664,
+        "personal": 8.945932024632281,
+        "own_data_only": 8.971517113050496
+      },
+      "uses": "personal",
+      "close_bpm": 8.5,
+      "gap_bpm": 20.0
+    },
+    "S9": {
+      "windows": 4277,
+      "held_out_mae_bpm": {
+        "general": 9.056740994158437,
+        "personal": 9.095064181421762,
+        "own_data_only": 9.176673754492205
+      },
+      "uses": "general",
+      "close_bpm": 5.0,
+      "gap_bpm": 20.0
+    },
+    "S10": {
+      "windows": 5321,
+      "held_out_mae_bpm": {
+        "general": 9.408414202716205,
+        "personal": 9.338256523660775,
+        "own_data_only": 9.106013327084218
+      },
+      "uses": "personal",
+      "close_bpm": 5.4,
+      "gap_bpm": 20.0
+    },
+    "S11": {
+      "windows": 4521,
+      "held_out_mae_bpm": {
+        "general": 18.223847618424962,
+        "personal": 14.705701642131835,
+        "own_data_only": 14.774020338264194
+      },
+      "uses": "personal",
+      "close_bpm": 18.0,
+      "gap_bpm": 35.4
+    },
+    "S12": {
+      "windows": 3954,
+      "held_out_mae_bpm": {
+        "general": 20.189502028667494,
+        "personal": 10.580271250759331,
+        "own_data_only": 11.40221074526806
+      },
+      "uses": "personal",
+      "close_bpm": 8.5,
+      "gap_bpm": 20.0
+    },
+    "S13": {
+      "windows": 4565,
+      "held_out_mae_bpm": {
+        "general": 9.964899042335052,
+        "personal": 10.275602912820386,
+        "own_data_only": 10.1871557924244
+      },
+      "uses": "general",
+      "close_bpm": 5.0,
+      "gap_bpm": 20.0
+    },
+    "S14": {
+      "windows": 4476,
+      "held_out_mae_bpm": {
+        "general": 8.387402583388438,
+        "personal": 10.053298258677197,
+        "own_data_only": 10.720373662007802
+      },
+      "uses": "general",
+      "close_bpm": 5.0,
+      "gap_bpm": 20.0
+    },
+    "S15": {
+      "windows": 3966,
+      "held_out_mae_bpm": {
+        "general": 12.074736836316061,
+        "personal": 11.17882757091122,
+        "own_data_only": 10.730180361083564
+      },
+      "uses": "personal",
+      "close_bpm": 6.6,
+      "gap_bpm": 20.0
+    }
+  }
+}

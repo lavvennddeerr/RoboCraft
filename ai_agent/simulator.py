@@ -43,6 +43,7 @@ from ai_agent.models import (
 )
 from ai_agent.ntfy_approval import POLL_SECONDS, NtfyApprovalRequest
 from ai_agent.context import BackgroundJudge
+from ai_agent.personal import PersonalPulse
 from ai_agent.planner import GOAL, make_planner
 from ai_agent.settings import Settings, load_settings
 from ai_agent.tools import (
@@ -143,8 +144,10 @@ QUIET_NOTES = {
     "moving": "exercise, pulse within the exercise limits: not asked",
     "recovering": "recovery after exercise, pulse coming down within limits: not asked",
     "watching_silently": "a little above the resting limit: watching silently, not asked yet",
+    "watching_gap": "inside the limits but far above this person's expected pulse: watching silently, not asked yet",
 }
 QUIET_BACK_IN_RANGE = "back in range during the silent watch: wearer never asked"
+QUIET_BACK_TO_EXPECTED = "back near this person's expected pulse: wearer never asked"
 
 DISMISS_REASONS = {
     "fine": "I am fine",
@@ -266,6 +269,7 @@ class SimulatorRuntime:
         assistant: TriageAssistant | None = None,
         phone_approval: NtfyApprovalRequest | None = None,
         channel_notes: list[str] | None = None,
+        personal: PersonalPulse | None = None,
     ) -> None:
         self.settings = settings
         # When set, the emergency contact approves the hospital call on their phone, not the wearer.
@@ -285,6 +289,9 @@ class SimulatorRuntime:
             DetectorConfig(mild_watch_seconds=settings.mild_watch_seconds)
         )
         self.detector.profile = self._base_profile
+        # The "Person" selector: Default (None) or one PPG-DaLiA subject's learned expected pulse.
+        self.personal = personal if personal is not None else PersonalPulse()
+        self.detector.set_personal(self.personal.limits())
         self.log_path = log_path
         self.assistant = assistant or TriageAssistant()
         # With the local model, it reads the situation's facts before the wearer is checked. A
@@ -362,6 +369,15 @@ class SimulatorRuntime:
             channel_notes=notes,
         )
 
+    def select_person(self, person: str | None) -> dict[str, Any]:
+        """Default or one of S1..S15. The fixed limits and forced checks stay the same for all."""
+        with self._condition:
+            if self._worker_running():
+                raise RuntimeError("cannot change the person while an emergency workflow is active")
+            self.personal.select(person)
+            self.detector.set_personal(self.personal.limits())
+            return self.snapshot()
+
     def select_mode(self, mode: str) -> dict[str, Any]:
         if mode not in ("normal", "patient"):
             raise ValueError("mode must be 'normal' or 'patient'")
@@ -410,6 +426,7 @@ class SimulatorRuntime:
             self._last_quality = "waiting"
             self._last_window_time = None
             self._quiet_log, self._quiet_last = [], None
+            self.personal.reset()  # the movement history; the selected person stays
             self._case_result = None
             self._call_script = None
             self._case_error = None
@@ -492,10 +509,13 @@ class SimulatorRuntime:
 
             from ai_agent.detector import Reading
 
+            # The movement history is kept for whoever is selected; with Default no expected
+            # pulse is computed and the detector gets None (exactly as without this feature).
+            expected = self.personal.update(movement)
             # The detector runs during calibration too (with the default limits), so a wearer
             # in trouble while the watch is still learning is not missed.
             decision = self.detector.update(
-                Reading(timestamp, hr_bpm, movement, concentration)
+                Reading(timestamp, hr_bpm, movement, concentration, expected)
             )
             self._last_decision = decision
             self._note_quiet(decision, timestamp)
@@ -541,6 +561,10 @@ class SimulatorRuntime:
                     ),
                     trend_bpm=tuple(self._hr_history),
                     activity=decision.activity,
+                    reason=decision.reason,
+                    expected_bpm=(
+                        self.personal.expected_bpm if decision.reason == "unexplained_gap" else None
+                    ),
                 )
                 self._alert_info = alert
             thread = threading.Thread(
@@ -679,7 +703,9 @@ class SimulatorRuntime:
         per change, with no personal data. A failed write never stops monitoring."""
         key = decision.reason if decision.reason in QUIET_NOTES else None
         note = QUIET_NOTES.get(key) if key is not None else None
-        if decision.reason == "within_range":
+        if decision.reason in ("within_range", "recovering") and self._quiet_last == "watching_gap":
+            key, note = "back_to_expected", QUIET_BACK_TO_EXPECTED
+        elif decision.reason == "within_range":
             if self._quiet_last == "watching_silently":
                 key, note = "back_in_range", QUIET_BACK_IN_RANGE
             else:
@@ -688,7 +714,7 @@ class SimulatorRuntime:
             self._quiet_last = None
         if note is None or key == self._quiet_last:
             return
-        self._quiet_last = None if key == "back_in_range" else key
+        self._quiet_last = None if key in ("back_in_range", "back_to_expected") else key
         entry = {
             "time": timestamp.isoformat(),
             "event": key,
@@ -826,6 +852,8 @@ class SimulatorRuntime:
                     "source": self.settings.location.source,
                 },
                 "llm": self.assistant.status(),
+                # Default or a PPG-DaLiA subject: expected vs actual pulse (no subject details).
+                "person": self.personal.summary(self._last_hr),
                 "context": {
                     "judge": "llm" if self.detector.judge is not None else "code",
                     "facts": self.detector.facts.to_dict() if self.detector.facts else None,
@@ -1076,6 +1104,8 @@ def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
                     response = runtime.process_window(window, location)
                 elif path == "/api/mode":
                     response = runtime.select_mode(body.get("mode"))
+                elif path == "/api/person":
+                    response = runtime.select_person(body.get("person"))
                 elif path == "/api/wearer-response":
                     response = runtime.respond_wearer(
                         body.get("kind"),
