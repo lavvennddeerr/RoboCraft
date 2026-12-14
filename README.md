@@ -373,9 +373,12 @@ page in Arabic (new tab), and **معلومات عامة وليست تشخيصا�
   that the name fits the reading. If it does not, if the model is off, or after 10 s, code picks.
   The model is asked only when the button is pressed, and only while the watch is quiet (no
   silent watch, no question, no case). Otherwise code picks, so the model cannot delay an alert.
-- Any alert or question closes the view at once. The link carries no data. The pages refuse
-  automated readers (HTTP 403), so their text could not be checked: each link opens its page
-  at the top, without a highlighted sentence (`#:~:text=`).
+- Any alert or question closes the view at once. The link carries no data: it is a fixed page
+  address with a fixed text fragment (`#:~:text=`) that highlights the matching sentence
+  (بين 60 و 100 نبضة, تزيد عن 100 نبضة, أثناء ممارسة التمارين أو استجابة للتوتر,
+  أقل من 60 نبضة). The pages refuse automated readers (HTTP 403), so these phrases come from a
+  web search of the pages, not from our own reading. If a page's wording changes, the browser
+  just opens the page without highlighting.
 
 **Reading the situation** (the nine buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
 الحالة**, at the bottom of the page under **تفاصيل القرار** (closed by default; click to open), shows the facts the code computes now and, when an episode reaches the

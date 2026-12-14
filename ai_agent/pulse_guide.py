@@ -11,9 +11,9 @@ ranges below are NOT the alert limits (those stay 40-120 at rest, 50-180 while m
   data; when it does not, when the model is off, or after 10 s, code picks.
 - The model is asked only when the button is pressed, and only when the watch is not watching an
   episode or handling a case, so it can never delay the judge before a question.
-- The link is a fixed page address: no data of the wearer goes into it. The pages could not be
-  read by our tools (the site refuses automated requests), so no text fragment (#:~:text=) is
-  added: each link opens its page at the top.
+- The link is a fixed page address plus a fixed text fragment (#:~:text=) that highlights the
+  matching sentence: no data of the wearer goes into it. Our tools could not read the pages (the
+  site refuses automated requests); the phrases come from a web search of the pages.
 """
 from __future__ import annotations
 
@@ -43,9 +43,15 @@ CASES = {
     "high_exercise": ("high", "مرتفع مع الحركة، وهذا متوقع"),
     "low": ("low", "أقل من 60"),
 }
-# Exact words that start the part about each range, for #:~:text=. None: the page could not be
-# read, so the link opens the page without highlighting.
-FRAGMENTS: dict[str, str | None] = {"normal": None, "high_rest": None, "high_exercise": None, "low": None}
+# Words that mark the part about each range, for #:~:text= (the browser highlights them). Our
+# tools could not open the pages; these phrases were found through a web search of the pages.
+# If a page changes its wording, the browser simply opens the page without highlighting.
+FRAGMENTS: dict[str, str | None] = {
+    "normal": "بين 60 و 100 نبضة",
+    "high_rest": "تزيد عن 100 نبضة",
+    "high_exercise": "أثناء ممارسة التمارين أو استجابة للتوتر",
+    "low": "أقل من 60 نبضة",
+}
 
 SYSTEM = (
     "You choose which general information page fits a smartwatch reading. Answer JSON with exactly "

@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
@@ -104,6 +105,22 @@ class CaseChoiceTests(unittest.TestCase):
                 shown = pulse_guide.Guide(case, "code", "").to_dict(137.4, 0.012)
                 self.assertEqual(shown["url"], url)
                 self.assertNotIn("137", url)
+                self.assertTrue(shown["highlighted"])
+
+    def test_each_link_highlights_its_sentence(self):
+        expected = {
+            "normal": ("faq-20057979", "بين 60 و 100 نبضة"),
+            "high_rest": ("syc-20355127", "تزيد عن 100 نبضة"),
+            "high_exercise": ("syc-20355127", "أثناء ممارسة التمارين أو استجابة للتوتر"),
+            "low": ("syc-20355474", "أقل من 60 نبضة"),
+        }
+        for case, (page, phrase) in expected.items():
+            with self.subTest(case=case):
+                url = pulse_guide.link(case)
+                address, fragment = url.split("#:~:text=")
+                self.assertTrue(address.endswith(page))
+                self.assertEqual(urllib.parse.unquote(fragment), phrase)
+                self.assertNotRegex(fragment, r"[ ؀-ۿ,&-]")  # fully URL-encoded
 
     def test_the_watch_line_is_fixed_text_not_model_text(self):
         model = FakeModel({"case": "normal", "line": "You are perfectly fine, no doctor needed"})
