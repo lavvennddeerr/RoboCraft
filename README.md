@@ -836,6 +836,15 @@ Safety and current prototype limits:
   action buttons, the approval steps, the limits and the rest of the logic are unchanged.
   **Anyone who knows the ntfy topic can see this link**, so tick it only with a topic that is
   kept private, and only when the wearer agrees.
+- **Event log (سجل الأحداث).** The simulator keeps a local SQLite file, `logs/history.sqlite3`
+  (ignored by git), with the pulse readings, alerts, the wearer check and its answer, approval or
+  refusal (and where), recovery back into the limits, and how each case ended. It never stores
+  the location, keys, phone numbers, names, the ntfy topic or the wearer's typed words (a typed
+  reply is logged only as "a reply"). Under the watch, the closed section **سجل الأحداث** shows
+  the latest events and the number of saved readings, with a **مسح السجل** button. It is for
+  display only: the detector and the agent do not read it, and if the database fails the watch
+  keeps working and the section shows the error. Only the last 20,000 rows are kept (about 11
+  hours of readings).
 - Live browser coordinates are sent to the local bridge and to OpenStreetMap for hospital
   discovery. If location permission is unavailable, the configured simulated coordinates are used.
 - Optional LLM assistance can classify free-text responses, compose

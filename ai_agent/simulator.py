@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from ai_agent.agent import CaseResult, EmergencyAgent, LOG_PATH, Outcome, write_case
 from ai_agent.calibration import AutoBaselineLearner
 from ai_agent.detector import Decision, DetectorConfig, EmergencyDetector
+from ai_agent.history import HISTORY_PATH, EventLog
 from ai_agent.interaction import ApprovalResult, Interaction, UserResponse
 from ai_agent.llm import TriageAssistant
 from ai_agent.live_tools import (
@@ -251,6 +252,7 @@ class SimulatorInteraction(Interaction):
             runtime._pending = "wearer"
             runtime._wearer_response = None
             runtime._condition.notify_all()
+            runtime.history.add("wearer_question", f"asked, {seconds:.0f} s to answer")
             while runtime._pending == "wearer":
                 remaining = runtime._deadline - time.monotonic()
                 if remaining <= 0:
@@ -262,6 +264,7 @@ class SimulatorInteraction(Interaction):
             runtime._prompt = ""
             if runtime._phase == "wearer_check":
                 runtime._phase = "processing"
+            runtime.history.add("wearer_answer", answer_summary(response))
             return response
 
     def ask_approval(
@@ -298,7 +301,27 @@ class SimulatorInteraction(Interaction):
             runtime._hospitals = []
             if runtime._phase == "approval":
                 runtime._phase = "processing"
+            runtime.history.add("approval", approval_summary(response, runtime._approval_channel))
             return response
+
+
+def answer_summary(response: UserResponse | None) -> str:
+    """For the event log: the kind of answer and, for a button, its fixed reason. Never the
+    wearer's own typed words."""
+    if response is None:
+        return "no answer in time"
+    if response.kind == "need_help":
+        return "asked for help"
+    fixed = response.reason if response.reason in DISMISS_REASONS.values() else "a reply"
+    return f"dismissed: {fixed}"
+
+
+def approval_summary(response: ApprovalResult | None, channel: str) -> str:
+    """For the event log: approved, refused or no answer, and where. No hospital or person."""
+    where = "on the phone" if channel == "phone" else "in the browser"
+    if response is None:
+        return f"no answer in time ({where})"
+    return f"{'approved' if response.approved else 'refused'} {where}"
 
 
 class SimulatorRuntime:
@@ -318,8 +341,12 @@ class SimulatorRuntime:
         channel_notes: list[str] | None = None,
         personal: PersonalPulse | None = None,
         consent_path: Path | None = None,
+        history: EventLog | None = None,
     ) -> None:
         self.settings = settings
+        # "سجل الأحداث" on the page: display only; off (None) unless given. A failing database
+        # never stops the watch (EventLog catches its own errors).
+        self.history = history if history is not None else EventLog(None)
         # When set, the emergency contact approves the hospital call on their phone, not the wearer.
         self.phone_approval = phone_approval
         self.channel_notes = list(channel_notes or [])
@@ -424,6 +451,7 @@ class SimulatorRuntime:
             phone_approval=phone_approval,
             channel_notes=notes,
             consent_path=CONSENT_PATH,
+            history=EventLog(HISTORY_PATH),
         )
 
     def select_person(self, person: str | None) -> dict[str, Any]:
@@ -558,6 +586,12 @@ class SimulatorRuntime:
         else:
             hr_bpm = check_direct_bpm(direct_bpm)
         timestamp = datetime.fromisoformat(window.timestamp)
+        self.history.add(
+            "reading",
+            f"signal {quality.reason}" + (", direct reading" if direct_bpm is not None else ""),
+            hr_bpm,
+            timestamp,
+        )
 
         start_agent = False
         with self._condition:
@@ -618,6 +652,9 @@ class SimulatorRuntime:
             self._condition.notify_all()
 
         if start_agent:
+            self.history.add(
+                "alert", f"{decision.reason} ({decision.activity})", hr_bpm, timestamp
+            )
             with self._condition:
                 alert = AlertInfo(
                     time=timestamp,
@@ -793,6 +830,8 @@ class SimulatorRuntime:
         }
         self._quiet_log = (self._quiet_log + [entry])[-20:]
         print(f"[monitoring] {note} ({entry['hr_bpm']} BPM)", flush=True)
+        if key in ("recovering", "back_in_range", "back_to_expected"):
+            self.history.add("recovery", note, decision.hr_bpm, timestamp)
         try:
             path = self.log_path.parent / "monitoring.jsonl"
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1008,6 +1047,7 @@ class SimulatorRuntime:
                     if step.name == "call_hospital" and step.status == "done":
                         step.detail = detail
             self._confirm_call_result(result)
+            self.history.add("case_end", result.outcome.value)
             audit_error = None
             try:
                 write_case(result, alert, self.log_path)
@@ -1024,6 +1064,7 @@ class SimulatorRuntime:
                 self._hospitals = []
                 self._condition.notify_all()
         except Exception as error:
+            self.history.add("case_end", f"workflow failed ({type(error).__name__})")
             with self._condition:
                 self._case_error = f"emergency workflow failed ({type(error).__name__})"
                 self._phase = "error"
@@ -1178,6 +1219,9 @@ def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
             if urlsplit(self.path).path == "/api/state":
                 self._send_json(200, runtime.snapshot())
                 return
+            if urlsplit(self.path).path == "/api/history":
+                self._send_json(200, runtime.history.recent())
+                return
             super().do_GET()
 
         def do_POST(self) -> None:
@@ -1212,6 +1256,8 @@ def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
                     response = runtime.respond_approval(
                         body.get("approved"), body.get("hospital_index")
                     )
+                elif path == "/api/history/clear":
+                    response = runtime.history.clear()
                 elif path == "/api/share-location":
                     response = runtime.share_location(body.get("share"))
                 elif path == "/api/reset":

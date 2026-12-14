@@ -163,6 +163,14 @@
 
     <div id="backendStatus" class="backend-status">جارٍ الاتصال بالوكيل المحلي...</div>
 
+    <!-- سجل الأحداث المحلي (SQLite): للعرض فقط؛ بدون موقع أو مفاتيح أو اسم قناة ntfy -->
+    <details id="historyPanel" class="history-panel">
+      <summary>سجل الأحداث</summary>
+      <div id="historySummary" class="history-summary">—</div>
+      <ol id="historyList" class="history-list"></ol>
+      <button id="historyClear" class="btn btn-ghost btn-sm">مسح السجل</button>
+    </details>
+
     <!-- هاتف جهة الاتصال: هنا (أو على تلفونها الحقيقي) تتم الموافقة، وليس على ساعة المريض -->
     <aside id="contactPanel" class="contact-panel" hidden>
       <div class="contact-title">📱 هاتف جهة الاتصال</div>

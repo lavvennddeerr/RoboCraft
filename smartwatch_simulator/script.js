@@ -1156,6 +1156,74 @@ document.getElementById("setupSkip").addEventListener("click", () => {
   setupStep.hidden = true;
 });
 
+/* ---------------- event log (display only) ---------------- */
+
+const HISTORY_NAMES = {
+  alert: "تنبيه",
+  wearer_question: "سؤال الاطمئنان",
+  wearer_answer: "جواب مرتدي الساعة",
+  approval: "الموافقة",
+  recovery: "تعافٍ",
+  case_end: "نهاية الحالة",
+};
+const historyPanel = document.getElementById("historyPanel");
+
+function renderHistory(data) {
+  const list = document.getElementById("historyList");
+  const summary = document.getElementById("historySummary");
+  list.replaceChildren();
+  if (!data.enabled) {
+    summary.textContent = "السجل غير مفعّل في هذا التشغيل.";
+    return;
+  }
+  const last = data.last_reading;
+  summary.textContent =
+    `قراءات النبض المحفوظة: ${data.readings}` +
+    (last && last.hr_bpm !== null ? ` • آخرها ${Math.round(last.hr_bpm)} BPM` : "") +
+    (data.error ? ` • ${data.error}` : "");
+  for (const event of data.events) {
+    const item = document.createElement("li");
+    const time = new Date(event.time).toLocaleTimeString();
+    const hr = event.hr_bpm === null ? "" : ` (${Math.round(event.hr_bpm)} BPM)`;
+    item.textContent = `${time} • ${HISTORY_NAMES[event.kind] || event.kind}${hr}: ${event.detail}`;
+    list.append(item);
+  }
+  if (!data.events.length) {
+    const item = document.createElement("li");
+    item.textContent = "لا أحداث بعد.";
+    list.append(item);
+  }
+}
+
+async function loadHistory() {
+  try {
+    const response = await fetch("/api/history", { cache: "no-store" });
+    if (response.ok) renderHistory(await response.json());
+  } catch {
+    // display only: a failed refresh changes nothing else
+  }
+}
+
+historyPanel.addEventListener("toggle", () => {
+  if (historyPanel.open) loadHistory();
+});
+setInterval(() => {
+  if (historyPanel.open) loadHistory();
+}, 5000);
+document.getElementById("historyClear").addEventListener("click", async () => {
+  try {
+    // not postJson: this answer is the log, not the watch state
+    const response = await fetch("/api/history/clear", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (response.ok) renderHistory(await response.json());
+  } catch {
+    // display only
+  }
+});
+
 /* ---------------- start ---------------- */
 
 updateClock();

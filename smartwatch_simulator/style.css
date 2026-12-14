@@ -915,3 +915,31 @@ body {
   font-weight: 700;
   line-height: 1.5;
 }
+
+/* سجل الأحداث (تحت الساعة، مغلق افتراضياً) */
+.history-panel {
+  max-width: 340px;
+  margin: 8px auto 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.history-panel summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.history-summary {
+  margin: 6px 0;
+}
+
+.history-list {
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 0 0 6px;
+  padding-inline-start: 18px;
+}
+
+.history-list li {
+  margin: 2px 0;
+}
