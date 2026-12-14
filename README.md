@@ -359,9 +359,11 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 | إعادة ضبط | Back to normal mode and resting data | |
 
 **Your own case** (**جرّب حالتك**, under the scenario buttons). Type a pulse (**النبض**), choose
-the movement (**الحركة**: still, light movement, walking or exercise) and press **ابدأ**. Only the
-range the watch reads correctly is accepted: 50–220 BPM still or with light movement, 100–220 BPM
-with walking or exercise (see [What the watch reads](#what-the-watch-reads-30220-bpm)). The page generates windows with that pulse and movement every 2 s. They go
+the movement (**الحركة**: still, light movement, walking or exercise) and press **ابدأ**. Any pulse from 30 to 220 is accepted. From 50 BPM still (or with light
+movement) and from 100 BPM with walking or exercise, the number goes through the signal reading
+(PPG wave and model), as before. Below that, it is sent as a **direct reading** (see
+[Direct reading](#direct-reading-of-a-low-typed-pulse)); the page and the watch then show
+**قراءة مباشرة: لم تُقرأ من موجة الإشارة**. The page generates windows with that pulse and movement every 2 s. They go
 through the same detector, local model and agent as every other case, and continue until
 another button is pressed. Examples: `130` still → watched silently, then one question after
 about 2 minutes; `150` with exercise → nothing is asked (exercise limits 50–180 BPM).
@@ -675,7 +677,27 @@ measured before and the second after):
 **What is detected:** pulses of 50–220 BPM at rest, 100–220 BPM while walking or exercising, and a
 very high pulse of 180–220 BPM (it was read as about 170 or 70 before). **What is not detected:** a
 slow pulse below about 50 BPM (it reads as 50–70), and a pulse below about 100 BPM during exercise
-(it reads as about 82). The page only accepts the range that is read correctly.
+(it reads as about 82).
+
+### Direct reading of a low typed pulse
+
+So that a judge can still try a slow pulse, **جرّب حالتك** sends a pulse below the signal range
+(30–49 BPM still or with light movement, 30–99 BPM with walking or exercise) as a direct number,
+the way a real watch would send its own reading. To be clear about what this is:
+
+- The number is **not read from the PPG wave** and does not use the model trained on people's data.
+  It only shows what the rest of the system does with such a reading. It does **not** mean that
+  the watch can detect a slow pulse; it still cannot (see above).
+- Everything after the reading is the same: the movement and the signal check come from the
+  generated window, and the same detector, limits, agent and human approval steps run on it.
+  No limit, model or rule was changed. A direct reading is never learned as the wearer's resting
+  range during patient calibration.
+- The page and the watch show **قراءة مباشرة: لم تُقرأ من موجة الإشارة** while it is used. Any
+  other button ends it. The server accepts a direct reading only from 30 to below 100 BPM, so a
+  pulse of 100 BPM or more always goes through the signal reading.
+
+Measured on the page (safe copy of the server, no real call or message): 35 still → asked after
+about 30 s (below the resting limit of 40); 45 still → not asked (inside the limits).
 
 ---
 

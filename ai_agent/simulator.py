@@ -67,6 +67,26 @@ PHONE_APPROVAL_SECONDS = 120.0  # default time for a contact to answer on their 
 TWILIO_KEYS = ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER")
 
 
+# A typed pulse is sent as a direct reading only below what the signal reading handles
+# (README, "What the watch reads"): the page sends it under 50 BPM still and under 100 BPM
+# while walking or exercising. 100 BPM and up always goes through the signal reading.
+DIRECT_LOWEST_BPM = 30.0
+DIRECT_BELOW_BPM = 100.0
+
+
+def check_direct_bpm(value: Any) -> float:
+    """The direct reading as a number, or ValueError if it is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("direct_bpm must be a number")
+    bpm = float(value)
+    if not DIRECT_LOWEST_BPM <= bpm < DIRECT_BELOW_BPM:
+        raise ValueError(
+            f"direct_bpm must be from {DIRECT_LOWEST_BPM:.0f} to below {DIRECT_BELOW_BPM:.0f} BPM; "
+            "higher pulses go through the signal reading"
+        )
+    return bpm
+
+
 def build_contact_channels(
     settings: Settings,
     env: Any,
@@ -331,6 +351,7 @@ class SimulatorRuntime:
         self._response_warning: str | None = None
         self._last_decision: Decision | None = None
         self._last_hr: float | None = None
+        self._last_direct = False
         self._last_movement: float | None = None
         self._last_quality: str = "waiting"
         self._last_window_time: str | None = None
@@ -422,6 +443,7 @@ class SimulatorRuntime:
             self._hospitals = []
             self._last_decision = None
             self._last_hr = None
+            self._last_direct = False
             self._last_movement = None
             self._last_quality = "waiting"
             self._last_window_time = None
@@ -474,8 +496,15 @@ class SimulatorRuntime:
             return self.snapshot()
 
     def process_window(
-        self, window: SensorWindow, location: Location | None = None
+        self,
+        window: SensorWindow,
+        location: Location | None = None,
+        direct_bpm: float | None = None,
     ) -> dict[str, Any]:
+        """direct_bpm: a pulse typed in "جرّب حالتك" below what the signal reading handles. It is
+        used as the watch's own number (not read from the PPG wave, not from the model); the
+        movement and the signal check still come from the window, and the same detector, agent
+        and approval steps run on it."""
         if window.source != "synthetic":
             raise ValueError("the browser simulator accepts synthetic windows only")
         if location is not None and location.source not in (
@@ -488,7 +517,10 @@ class SimulatorRuntime:
         values = features_from_window(window)
         movement, concentration = inputs_from_features(values)
         quality = assess(movement, concentration, self.detector.config.limits)
-        hr_bpm = window_heart_rate(self.estimator, window, values)
+        if direct_bpm is None:
+            hr_bpm = window_heart_rate(self.estimator, window, values)
+        else:
+            hr_bpm = check_direct_bpm(direct_bpm)
         timestamp = datetime.fromisoformat(window.timestamp)
 
         start_agent = False
@@ -498,6 +530,7 @@ class SimulatorRuntime:
             if location is not None:
                 self._current_location = location
             self._last_hr = hr_bpm
+            self._last_direct = direct_bpm is not None
             self._last_movement = movement
             self._last_quality = quality.reason
             self._last_window_time = window.timestamp
@@ -520,7 +553,8 @@ class SimulatorRuntime:
             self._last_decision = decision
             self._note_quiet(decision, timestamp)
             calibrating = self._mode == "patient" and self._profile is None
-            if calibrating and quality.reliable and decision.activity == "rest":
+            # a typed direct reading is never learned as the wearer's own resting range
+            if calibrating and quality.reliable and decision.activity == "rest" and direct_bpm is None:
                 if self._learner is None:
                     raise RuntimeError("patient calibration is unavailable")
                 learner = self._learner
@@ -749,6 +783,7 @@ class SimulatorRuntime:
                 "reason": self._last_decision.reason if self._last_decision else "waiting",
                 "message": self._last_decision.message if self._last_decision else "",
                 "hr_bpm": round(self._last_hr, 1) if self._last_hr is not None else None,
+                "direct_reading": self._last_direct,
                 "movement_g": (
                     round(self._last_movement, 3)
                     if self._last_movement is not None
@@ -1099,9 +1134,10 @@ def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
                 body = self._read_json()
                 if path == "/api/window":
                     location = self._parse_location(body.pop("location", None))
+                    direct_bpm = body.pop("direct_bpm", None)
                     payload = json.dumps(body, allow_nan=False)
                     window = SensorWindow.from_json(payload)
-                    response = runtime.process_window(window, location)
+                    response = runtime.process_window(window, location, direct_bpm)
                 elif path == "/api/mode":
                     response = runtime.select_mode(body.get("mode"))
                 elif path == "/api/person":

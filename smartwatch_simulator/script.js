@@ -249,9 +249,12 @@ function applySnapshot(snapshot) {
     invalid_values: "قيم غير صالحة",
     waiting: "بانتظار الحساسات",
   };
-  elements.qualityBadge.textContent = qualityNames[snapshot.quality] || snapshot.quality;
-  elements.qualityBadge.className =
-    snapshot.quality === "ok" ? "pill pill-ok" : "pill pill-warning";
+  elements.qualityBadge.textContent = snapshot.direct_reading
+    ? DIRECT_LABEL
+    : qualityNames[snapshot.quality] || snapshot.quality;
+  elements.qualityBadge.className = snapshot.direct_reading
+    ? "pill pill-warning"
+    : snapshot.quality === "ok" ? "pill pill-ok" : "pill pill-warning";
   elements.decisionMessage.textContent =
     snapshot.message || (snapshot.phase === "calibrating" ? "جارٍ تعلم خط الأساس" : "بانتظار بيانات الحساسات");
 
@@ -681,6 +684,8 @@ class Vitals {
 
   setScenario(name) {
     this.scenario = name;
+    // a direct reading belongs to the judge's own low pulse only; any other case clears it
+    this.direct = name === "custom" ? this.customDirect : null;
     this.ramp = 0;
     this.loose = false;
     if (name === "rest") {
@@ -753,9 +758,10 @@ class Vitals {
     }
   }
 
-  setCustom(bpm, move) {
+  setCustom(bpm, move, direct = null) {
     this.customBpm = bpm;
     this.customMove = move;
+    this.customDirect = direct; // a number: sent as the watch's own reading, not read from the wave
   }
 
   tick(dt) {
@@ -811,6 +817,7 @@ function makeSensorWindow() {
     acc_y: vitals.ay.slice(),
     acc_z: vitals.az.slice(),
     location: state.location || (state.snapshot && state.snapshot.fallback_location),
+    ...(vitals.direct ? { direct_bpm: vitals.direct } : {}),
   };
 }
 
@@ -1023,28 +1030,30 @@ document.getElementById("modePatientBtn").addEventListener("click", () => {
 
 /* ---------------- the judge's own case ---------------- */
 
+const DIRECT_LABEL = "قراءة مباشرة: لم تُقرأ من موجة الإشارة";
 const MOVE_NAMES = { "0.012": "ساكن", "0.08": "حركة خفيفة", "0.3": "مشي", "0.6": "تمرين" };
 document.getElementById("customStart").addEventListener("click", () => {
   const out = document.getElementById("customResult");
   const bpm = Number(document.getElementById("customBpm").value);
   const moveText = document.getElementById("customMove").value;
-  // only what the watch reads correctly (measured, see the README "What the watch reads"):
-  // 50-220 at rest; with walking or exercise the model reads about 82 for anything under 100
+  // The signal reading is correct (measured, see the README "What the watch reads") from 50 BPM
+  // still and from 100 BPM with walking or exercise. Below that, down to 30, the typed number is
+  // sent as a direct reading (as a real watch would send its number), not read from the wave.
   const moving = Number(moveText) >= 0.1;
-  const lowest = moving ? 100 : 50;
-  if (!Number.isFinite(bpm) || bpm < lowest || bpm > 220) {
+  const signalLowest = moving ? 100 : 50;
+  if (!Number.isFinite(bpm) || bpm < 30 || bpm > 220) {
     out.className = "jury-result high";
-    out.textContent = moving
-      ? "مع المشي أو التمرين: أدخل نبضاً بين 100 و220 (المدى الذي تقرؤه الساعة بشكل صحيح)"
-      : "أدخل نبضاً بين 50 و220 (المدى الذي تقرؤه الساعة بشكل صحيح)";
+    out.textContent = "أدخل نبضاً بين 30 و220";
     return;
   }
+  const direct = bpm < signalLowest ? bpm : null;
   markScenario(null);
   stopSequence();
-  vitals.setCustom(bpm, Number(moveText));
+  vitals.setCustom(bpm, Number(moveText), direct);
   setScenario("custom");
   out.className = "jury-result";
-  out.textContent = `بدأت حالتك: ${bpm} BPM، ${MOVE_NAMES[moveText]}. تابع الساعة وتفاصيل القرار.`;
+  out.textContent = `بدأت حالتك: ${bpm} BPM، ${MOVE_NAMES[moveText]}.` +
+    (direct ? ` ${DIRECT_LABEL}.` : "") + " تابع الساعة وتفاصيل القرار.";
 });
 
 /* ---------------- jury panel ---------------- */
