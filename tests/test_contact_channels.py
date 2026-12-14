@@ -246,11 +246,34 @@ class FixedEstimator:
         return 150.0
 
 
+class FakeTwilioCalls:
+    """Stands in for Twilio's calls API: nothing is dialled."""
+
+    def __init__(self, fail=False):
+        self.fail, self.created = fail, []
+
+    def create(self, **kwargs):
+        if self.fail:
+            raise RuntimeError("trial account refused the call")
+        self.created.append(kwargs)
+        return type("Call", (), {"sid": "CA-fake"})()
+
+
+def fake_real_caller(fail=False):
+    """A TwilioTestCaller (the "real call" path) whose Twilio client is fake."""
+    from ai_agent.live_tools import TwilioTestCaller
+
+    client = type("Client", (), {"calls": FakeTwilioCalls(fail)})()
+    env = {"TWILIO_ACCOUNT_SID": "AC-fake", "TWILIO_AUTH_TOKEN": "fake",
+           "TWILIO_FROM_NUMBER": "+10000000000", "HOSPITAL_TEST_NUMBER": "+962790000999"}
+    return TwilioTestCaller(env, client=client)
+
+
 class SimulatorPhoneApprovalTests(unittest.TestCase):
-    def run_case(self, phone):
+    def run_case(self, phone, caller=None):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        caller = DryRunCaller()
+        caller = caller if caller is not None else DryRunCaller()
         runtime = SimulatorRuntime(
             Settings(countdown_seconds=5, approval_seconds=5),
             FixedEstimator(), FixedFinder(), DryRunSmsSender(), caller,
@@ -288,6 +311,39 @@ class SimulatorPhoneApprovalTests(unittest.TestCase):
         self.assertEqual(caller.calls[0][0].name, "Hospital 3")
         self.assertEqual(len(phone.published), 1)
         self.assertIn("Approved: Hospital 3", phone.confirmed[0])
+        self.assertIn("dry run", phone.confirmed[0])  # no real call is configured
+        self.assertEqual(len(phone.confirmed), 1)  # no call result to report
+
+    def test_with_a_real_call_configured_the_phone_gets_the_call_result(self):
+        phone = FakePhoneApproval(answer=1)
+        caller = fake_real_caller()
+        runtime, _ = self.run_case(phone, caller)
+        result = self.wait_for(runtime, "complete")
+        self.assertEqual(result["result"]["outcome"], "hospital_called")
+        self.assertEqual(len(caller._client.calls.created), 1)  # the fake client was used
+        self.assertEqual(len(phone.confirmed), 2)
+        self.assertIn("Approved: Hospital 2", phone.confirmed[0])
+        self.assertNotIn("dry run", phone.confirmed[0])
+        self.assertIn("Call placed", phone.confirmed[1])
+        self.assertIn("Hospital 2", phone.confirmed[1])
+
+    def test_a_refused_real_call_is_reported_to_the_phone_as_not_placed(self):
+        phone = FakePhoneApproval(answer=0)
+        runtime, _ = self.run_case(phone, fake_real_caller(fail=True))
+        result = self.wait_for(runtime, "complete")
+        self.assertEqual(result["result"]["outcome"], "call_failed")
+        self.assertNotIn("dry run", phone.confirmed[0])
+        self.assertIn("NOT placed", phone.confirmed[1])
+        self.assertIn("RuntimeError", phone.confirmed[1])
+        self.assertNotIn("790000999", phone.confirmed[1])  # the number stays masked
+
+    def test_refusing_on_the_phone_sends_no_call_result(self):
+        phone = FakePhoneApproval(answer="no")
+        caller = fake_real_caller()
+        runtime, _ = self.run_case(phone, caller)
+        self.wait_for(runtime, "complete")
+        self.assertEqual(caller._client.calls.created, [])
+        self.assertEqual(phone.confirmed, ["Refused. No call will be made."])
 
     def test_contact_refuses_on_the_phone(self):
         runtime, caller = self.run_case(FakePhoneApproval(answer="no"))

@@ -298,6 +298,7 @@ class SimulatorRuntime:
         self._approval_response: ApprovalResult | None = None
         self._approval_round = 0
         self._approval_channel = "phone" if phone_approval is not None else "browser"
+        self._approved_on_phone = False  # this case was approved with a button on the phone
         self._approval_warning: str | None = None
         # What the agent is doing in the current case: goal, plan, decisions (no personal data).
         self._agent_trace: dict[str, Any] | None = None
@@ -761,10 +762,10 @@ class SimulatorRuntime:
                 "channel_notes": self.channel_notes,
                 "call_mode": (
                     "real call to the team's test phone (stands in for the hospital)"
-                    if isinstance(self.caller, TwilioTestCaller)
+                    if self._call_is_real()
                     else "dry-run; no phone call is made"
                 ),
-                "call_is_real": isinstance(self.caller, TwilioTestCaller),
+                "call_is_real": self._call_is_real(),
                 "location": {
                     "lat": self._current_location.lat,
                     "lon": self._current_location.lon,
@@ -813,6 +814,7 @@ class SimulatorRuntime:
     def _run_agent(self, alert: AlertInfo) -> None:
         with self._condition:
             self._agent_trace = None
+            self._approved_on_phone = False
         try:
             # start the hospital search now, while the wearer countdown is running
             if hasattr(self.finder, "prefetch"):
@@ -843,7 +845,7 @@ class SimulatorRuntime:
                 calls[-1][1] if calls is not None and len(calls) > calls_before else None
             )
             if result.outcome == Outcome.HOSPITAL_CALLED:
-                if isinstance(self.caller, TwilioTestCaller):
+                if self._call_is_real():
                     detail = (
                         "REAL call placed to the team's test phone, which stands in for "
                         f"{result.hospital.name}; the hospital itself was not called"
@@ -853,6 +855,7 @@ class SimulatorRuntime:
                 for step in result.plan:
                     if step.name == "call_hospital" and step.status == "done":
                         step.detail = detail
+            self._confirm_call_result(result)
             audit_error = None
             try:
                 write_case(result, alert, self.log_path)
@@ -913,7 +916,14 @@ class SimulatorRuntime:
                     confirmation = "Refused. No call will be made."
                 elif isinstance(answer, int) and 0 <= answer < len(hospitals):
                     self._approval_response = ApprovalResult(True, hospitals[answer])
-                    confirmation = f"Approved: {hospitals[answer].name} (dry run: no real call)."
+                    self._approved_on_phone = True
+                    if self._call_is_real():  # the result follows in a second message
+                        confirmation = (
+                            f"Approved: {hospitals[answer].name}. Calling the team's test phone "
+                            "now (it stands in for the hospital); the result follows."
+                        )
+                    else:
+                        confirmation = f"Approved: {hospitals[answer].name} (dry run: no real call)."
                 if confirmation is None:
                     self._condition.wait(POLL_SECONDS)
                     continue
@@ -921,6 +931,32 @@ class SimulatorRuntime:
                 self._condition.notify_all()
             request.confirm(confirmation)
             return
+
+    def _call_is_real(self) -> bool:
+        """True when an approved call really rings the team's test phone, not a dry run."""
+        return isinstance(self.caller, TwilioTestCaller)
+
+    def _confirm_call_result(self, result: CaseResult) -> None:
+        """After a phone approval and a real call attempt, tell the contact what happened."""
+        with self._condition:
+            approved_on_phone = self._approved_on_phone
+        if not approved_on_phone or self.phone_approval is None or not self._call_is_real():
+            return
+        step = next((s for s in result.plan if s.name == "call_hospital"), None)
+        if result.outcome == Outcome.HOSPITAL_CALLED and result.hospital is not None:
+            text = (
+                f"Call placed: the team's test phone was called for {result.hospital.name}. "
+                "The hospital itself was not called."
+            )
+        elif result.outcome == Outcome.CALL_FAILED:
+            reason = step.detail if step is not None and step.detail else "unknown error"
+            text = f"The call was NOT placed: {reason}."
+        else:
+            return
+        try:
+            self.phone_approval.confirm(text)
+        except Exception:
+            pass  # the case result is already recorded; a failed notice must not break it
 
     def _worker_running(self) -> bool:
         return self._agent_thread is not None and self._agent_thread.is_alive()

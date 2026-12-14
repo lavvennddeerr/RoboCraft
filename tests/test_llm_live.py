@@ -6,6 +6,7 @@ Needs Ollama running with the model from .env, for example:
 import os
 import unittest
 from dataclasses import replace
+from unittest import mock
 
 from ai_agent.context import final_judgement, judge_with_llm
 from ai_agent.llm import TriageAssistant
@@ -18,6 +19,12 @@ from tests.test_llm import ALERT, CLEARLY_FINE, NO_FINE_PHRASE, NOT_CLEARLY_FINE
 class RealModelTypedReplyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # load_settings() copies .env into os.environ. Put the environment back afterwards, so
+        # the tests that run later do not find the real model switched on. A class cleanup runs
+        # even when setUpClass skips or fails, so nothing can leak.
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        cls.addClassCleanup(environment.stop)
         load_settings()  # the LLM_* settings from .env
         cls.assistant = TriageAssistant.from_env()
         if not cls.assistant.enabled:

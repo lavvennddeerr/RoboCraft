@@ -298,9 +298,9 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 python -m unittest discover -s tests -t .
 ```
 
-The project includes **342 unit tests**; the run ends with `OK (skipped=5)`. They need neither
-internet nor Ollama, and they send nothing. The 5 skipped tests check typed replies and the
-situation reading against the real local model; with Ollama running and the LLM settings in
+The project includes **354 unit tests**; the run ends with `OK (skipped=6)`. They need neither
+internet nor Ollama, and they send nothing. The 6 skipped tests check typed replies, the
+situation reading and the model's wording against the real local model; with Ollama running and the LLM settings in
 `.env`, run them with:
 
 ```bash
