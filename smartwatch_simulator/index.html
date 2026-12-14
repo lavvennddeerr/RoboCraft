@@ -225,6 +225,15 @@
       <small id="customRange" class="sim-disclaimer">من الموجة تقرأ الساعة بشكل صحيح: من 50 إلى 220 وأنت ساكن، ومن 100 إلى 220 مع المشي أو التمرين. ما هو أقل من ذلك (حتى 30) يُرسل كما هو: <strong>قراءة مباشرة: لم تُقرأ من موجة الإشارة</strong>، ثم يمر في الكاشف والوكيل وموافقة الإنسان نفسها.</small>
     </aside>
 
+    <!-- موافقة مرتدي الساعة على إرسال موقعه لجهة الاتصال (مطفأة دائماً عند البدء، ولا تُحفظ) -->
+    <aside class="jury-panel share-location">
+      <label class="sim-label" for="shareLocation">
+        <input id="shareLocation" type="checkbox" />
+        أوافق على إرسال موقعي لجهة الاتصال عند الطوارئ
+      </label>
+      <small class="sim-disclaimer">عند التفعيل فقط: يُضاف رابط خريطة (OpenStreetMap) نصاً عادياً إلى تنبيه ntfy لجهة الاتصال، بنفس الموقع المستخدم للبحث عن المستشفيات. أي شخص يعرف اسم قناة ntfy يستطيع رؤية الرابط. لا يُحفظ الموقع.</small>
+    </aside>
+
     <!-- لوحة التحكيم القديمة: مخفية (حلّت محلها "جرّب حالتك"، التي تمر في المسار الكامل) -->
     <aside id="oldJuryPanel" class="jury-panel" hidden>
       <span class="sim-label">لوحة التحكيم:</span>

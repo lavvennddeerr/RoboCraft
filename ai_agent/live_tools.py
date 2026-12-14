@@ -280,6 +280,22 @@ class TwilioVoiceAlert:
         return str(placed.sid)
 
 
+LIVE_LOCATION_SOURCES = ("browser_gps", "watch")
+CONFIGURED_LOCATION_NOTE = "موقع محدد مسبقاً، وليس مباشراً"
+
+
+def location_line(location: Location) -> str:
+    """The plain-text map line for the contact's ntfy alert (only with the wearer's consent)."""
+    lat, lon = f"{location.lat:.5f}", f"{location.lon:.5f}"
+    line = (
+        "Location shared by the wearer: "
+        f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=17/{lat}/{lon}"
+    )
+    if location.source not in LIVE_LOCATION_SOURCES:
+        line += f"\n{CONFIGURED_LOCATION_NOTE}"
+    return line
+
+
 class ContactAlertSender:
     """Tells an emergency contact on every phone channel at once, with ntfy as the last resort.
 
@@ -289,6 +305,9 @@ class ContactAlertSender:
       has the location removed.
     `footer` is added to written messages, for example the link where the contact approves the
     hospital call.
+    `shared_location`: called when the ntfy alert is written; it returns a map line ONLY when the
+    wearer ticked the consent box on the page (see location_line), else None and the alert stays
+    exactly as before.
     """
 
     def __init__(
@@ -297,10 +316,12 @@ class ContactAlertSender:
         ntfy: "NtfyNotifier | None" = None,
         footer: str = "",
         voice=None,
+        shared_location: Callable[[], str | None] | None = None,
     ) -> None:
         if sms is None and ntfy is None and voice is None:
             raise ValueError("at least one channel is needed")
         self.sms, self.ntfy, self.footer, self.voice = sms, ntfy, footer, voice
+        self.shared_location = shared_location
         self.sent: list[tuple[str, str]] = []  # (channel, id): what actually went out
 
     @property
@@ -329,8 +350,10 @@ class ContactAlertSender:
         if self.ntfy is not None:
             from ai_agent.ntfy_approval import without_location
 
+            shared = self.shared_location() if self.shared_location is not None else None
+            location = f"\n\n{shared}" if shared else ""
             try:
-                message_id = self.ntfy.send(contact, without_location(text) + self.footer)
+                message_id = self.ntfy.send(contact, without_location(text) + location + self.footer)
                 self.sent.append(("ntfy", message_id))
                 return f"ntfy:{message_id}"
             except ToolError as error:

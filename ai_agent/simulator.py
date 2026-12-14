@@ -31,6 +31,7 @@ from ai_agent.live_tools import (
     NtfyNotifier,
     TwilioTestCaller,
     TwilioVoiceAlert,
+    location_line,
 )
 from ai_agent.models import (
     PHONE_PATTERN,
@@ -345,6 +346,11 @@ class SimulatorRuntime:
         self._calibration_skipped = 0
         self._profile = None
         self._current_location = settings.location
+        # The wearer's consent to put a map link in the contact's ntfy alert. Kept in memory only:
+        # off at every start, set only by the page's checkbox; the position is never saved.
+        self._share_location = False
+        if isinstance(sms, ContactAlertSender):
+            sms.shared_location = self._shared_location_line
         self._alert_info: AlertInfo | None = None
         self._hr_history: list[float] = []
         self._response_source: str | None = None
@@ -784,6 +790,7 @@ class SimulatorRuntime:
                 "message": self._last_decision.message if self._last_decision else "",
                 "hr_bpm": round(self._last_hr, 1) if self._last_hr is not None else None,
                 "direct_reading": self._last_direct,
+                "share_location": self._share_location,
                 "movement_g": (
                     round(self._last_movement, 3)
                     if self._last_movement is not None
@@ -1084,6 +1091,22 @@ class SimulatorRuntime:
         with self._condition:
             return self._current_location
 
+    def share_location(self, share: Any) -> dict[str, Any]:
+        """The page's consent checkbox: True puts a map link in the contact's ntfy alert."""
+        if not isinstance(share, bool):
+            raise ValueError("share must be true or false")
+        with self._condition:
+            self._share_location = share
+        return self.snapshot()
+
+    def _shared_location_line(self) -> str | None:
+        """The map line for the ntfy alert: the same position the hospital search uses, and only
+        with the wearer's consent."""
+        with self._condition:
+            if not self._share_location:
+                return None
+            return location_line(self._current_location)
+
 
 def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
     class SimulatorHandler(SimpleHTTPRequestHandler):
@@ -1158,6 +1181,8 @@ def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
                     response = runtime.respond_approval(
                         body.get("approved"), body.get("hospital_index")
                     )
+                elif path == "/api/share-location":
+                    response = runtime.share_location(body.get("share"))
                 elif path == "/api/reset":
                     response = runtime.reset()
                 elif path == "/api/clear-case":

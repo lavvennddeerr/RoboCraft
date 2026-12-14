@@ -1111,6 +1111,17 @@ function drawPpgWave() {
   requestAnimationFrame(drawPpgWave);
 }
 
+/* ---------------- consent to share the location with the contact ---------------- */
+
+// Off by default and after every reload: the page always starts by telling the server "no".
+const shareLocationBox = document.getElementById("shareLocation");
+shareLocationBox.checked = false;
+function sendShareLocation() {
+  postJson("/api/share-location", { share: shareLocationBox.checked }).catch(showError);
+}
+shareLocationBox.addEventListener("change", sendShareLocation);
+sendShareLocation();
+
 /* ---------------- start ---------------- */
 
 updateClock();

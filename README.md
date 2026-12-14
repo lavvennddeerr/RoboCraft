@@ -820,6 +820,16 @@ Safety and current prototype limits:
 - ntfy topics are public to anyone who knows the URL. The location (which may be real browser
   GPS) is therefore sent only by SMS; the ntfy copies have coordinates and map links removed.
   `SIMULATOR_ENABLE_NTFY=true` turns ntfy on with a random topic printed by the server.
+- **Sharing the location with the contact (the wearer's choice).** Under the scenario buttons
+  there is a checkbox: **أوافق على إرسال موقعي لجهة الاتصال عند الطوارئ**. It is off by default,
+  and off again after every page reload and every restart of the server (it is kept in memory
+  only). Only when it is ticked, the contact's ntfy alert gets one extra line in plain text: an
+  OpenStreetMap link to the same position the hospital search uses. If that is the configured
+  position (not the browser's), the line also says **موقع محدد مسبقاً، وليس مباشراً**. When it
+  is not ticked, the alert is exactly as before. The position is not saved anywhere, and the
+  action buttons, the approval steps, the limits and the rest of the logic are unchanged.
+  **Anyone who knows the ntfy topic can see this link**, so tick it only with a topic that is
+  kept private, and only when the wearer agrees.
 - Live browser coordinates are sent to the local bridge and to OpenStreetMap for hospital
   discovery. If location permission is unavailable, the configured simulated coordinates are used.
 - Optional LLM assistance can classify free-text responses, compose
