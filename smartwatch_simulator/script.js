@@ -369,20 +369,46 @@ function renderPerson(person) {
   const chosen = person.selected;
   if (document.activeElement !== select) select.value = chosen ? chosen.id : "default";
   vitals.setRest(chosen && chosen.resting_expected_bpm ? chosen.resting_expected_bpm : vitals.defaultRest);
+  const details = document.getElementById("personDetails");
   if (!chosen) {
     box.hidden = true;
+    details.hidden = true;
     return;
   }
   box.hidden = false;
+  details.hidden = false;
   const fmt = (value) => (value === null || value === undefined ? "—" : `${Math.round(value)}`);
+  box.textContent =
+    `النبض الآن: ${fmt(chosen.actual_bpm)} | المتوقع له: ${fmt(chosen.expected_bpm)} | ${personStatus(chosen)}`;
+
+  // The numbers behind the status, in the closed "تفاصيل القرار" section.
   const gap = chosen.gap_bpm === null ? "—" : `${chosen.gap_bpm >= 0 ? "+" : ""}${Math.round(chosen.gap_bpm)}`;
   const error = chosen.held_out_mae_bpm
     ? (chosen.uses === "personal" ? chosen.held_out_mae_bpm.personal : chosen.held_out_mae_bpm.general)
     : null;
-  box.textContent =
-    `النبض الفعلي ${fmt(chosen.actual_bpm)} • المتوقع لـ ${chosen.id} من حركته ${fmt(chosen.expected_bpm)}` +
-    ` • الفرق ${gap} BPM. قريب من المتوقع: ضمن ±${chosen.close_bpm}؛ فجوة كبيرة: +${chosen.gap_limit_bpm} أو أكثر` +
-    (error !== null ? ` (خطأ النموذج على بيانات لم يرها: ${error.toFixed(1)} BPM في المتوسط)` : "");
+  const lines = [
+    `الشخص: ${chosen.id} (${chosen.uses === "personal" ? "نموذج شخصي" : "نموذج عام"})`,
+    `الفرق الآن: ${gap} BPM`,
+    `طبيعي: ضمن ±${chosen.close_bpm} من المتوقع`,
+    `أعلى بكثير: +${chosen.gap_limit_bpm} أو أكثر فوق المتوقع`,
+  ];
+  if (error !== null) lines.push(`خطأ النموذج على بيانات لم يرها: ${error.toFixed(1)} BPM في المتوسط`);
+  const list = document.getElementById("personDetailsList");
+  list.replaceChildren(...lines.map((text) => {
+    const item = document.createElement("li");
+    item.textContent = text;
+    return item;
+  }));
+}
+
+// Display only: the same margins the detector uses (close_bpm, gap_limit_bpm), in words.
+function personStatus(chosen) {
+  const gap = chosen.gap_bpm;
+  if (gap === null || gap === undefined) return "—";
+  if (gap >= chosen.gap_limit_bpm) return "أعلى بكثير ⚠️";
+  if (gap > chosen.close_bpm) return "أعلى بقليل";
+  if (gap < -chosen.close_bpm) return "أقل من المتوقع";
+  return "طبيعي ✅";
 }
 
 document.getElementById("personSelect").addEventListener("change", (event) => {

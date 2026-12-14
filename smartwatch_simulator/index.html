@@ -242,6 +242,11 @@
     <!-- تفاصيل القرار: مغلقة افتراضياً، في أسفل الصفحة -->
     <details id="decisionDetails" class="decision-details">
       <summary>تفاصيل القرار</summary>
+      <!-- أرقام النبض المتوقع للشخص المختار: الهوامش وخطأ النموذج -->
+      <aside id="personDetails" class="agent-panel" hidden>
+        <div class="agent-title">👤 النبض المتوقع: الأرقام</div>
+        <ul id="personDetailsList" class="agent-plan context-facts"></ul>
+      </aside>
       <!-- ما يحسبه الكود عن الحالة، وما فهمه النموذج منها: راقب بهدوء أو افحص الآن -->
       <aside id="contextPanel" class="agent-panel" hidden>
         <div class="agent-title">🔎 قراءة الحالة <span id="contextJudge" class="agent-planner"></span></div>

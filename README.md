@@ -445,8 +445,10 @@ pulse is not coming down (about 1.5 minutes after exercise stops).
 
 The selector **الشخص** under the mode buttons picks **Default** or one of 15 people, S1–S15. Each is
 an anonymised subject of the public PPG-DaLiA dataset; we use no personal data of our own. For the
-selected person, the page shows the actual pulse, the pulse their model expects from the wrist's
-movement, and the difference. The simulator's **وضع طبيعي (راحة)** button then generates that
+selected person, the page shows one short line: `النبض الآن: X | المتوقع له: Y | status`. The
+status is طبيعي ✅ within the person's close-to-expected margin, أعلى بقليل above it, أعلى بكثير ⚠️
+from the large-gap value, and أقل من المتوقع below the margin. The margins and the model's
+error are under **تفاصيل القرار**. The simulator's **وضع طبيعي (راحة)** button then generates that
 person's expected resting pulse (for example about 48 BPM for S1, 96 for S5) instead of a random
 58–80.
 
