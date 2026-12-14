@@ -259,13 +259,14 @@ class FakeTwilioCalls:
         return type("Call", (), {"sid": "CA-fake"})()
 
 
-def fake_real_caller(fail=False):
+def fake_real_caller(fail=False, trial=False):
     """A TwilioTestCaller (the "real call" path) whose Twilio client is fake."""
     from ai_agent.live_tools import TwilioTestCaller
 
     client = type("Client", (), {"calls": FakeTwilioCalls(fail)})()
     env = {"TWILIO_ACCOUNT_SID": "AC-fake", "TWILIO_AUTH_TOKEN": "fake",
-           "TWILIO_FROM_NUMBER": "+10000000000", "HOSPITAL_TEST_NUMBER": "+962790000999"}
+           "TWILIO_FROM_NUMBER": "+10000000000", "HOSPITAL_TEST_NUMBER": "+962790000999",
+           "TWILIO_TRIAL_MODE": "true" if trial else ""}
     return TwilioTestCaller(env, client=client)
 
 
@@ -326,6 +327,18 @@ class SimulatorPhoneApprovalTests(unittest.TestCase):
         self.assertNotIn("dry run", phone.confirmed[0])
         self.assertIn("Call placed", phone.confirmed[1])
         self.assertIn("Hospital 2", phone.confirmed[1])
+
+    def test_a_trial_call_is_shown_as_playing_twilios_message(self):
+        from ai_agent.live_tools import TRIAL_VOICE_TEMPLATE_URL
+
+        phone = FakePhoneApproval(answer=0)
+        caller = fake_real_caller(trial=True)
+        runtime, _ = self.run_case(phone, caller)
+        result = self.wait_for(runtime, "complete")
+        self.assertEqual(result["result"]["outcome"], "hospital_called")
+        self.assertEqual(caller._client.calls.created[0]["url"], TRIAL_VOICE_TEMPLATE_URL)
+        self.assertIn("Twilio trial", result["call_mode"])
+        self.assertIn("Call placed", phone.confirmed[1])
 
     def test_a_refused_real_call_is_reported_to_the_phone_as_not_placed(self):
         phone = FakePhoneApproval(answer=0)

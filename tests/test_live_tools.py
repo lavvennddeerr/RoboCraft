@@ -81,6 +81,91 @@ class TwilioTestCallerTests(unittest.TestCase):
         self.assertEqual(sent["to"], ENV["HOSPITAL_TEST_NUMBER"])
         self.assertIn("hello &lt;test&gt;", sent["twiml"])
 
+    def test_paid_mode_sends_our_script_and_no_template(self):
+        token = issue_token(self.first, datetime.now(timezone.utc))
+        self.caller.call(self.first, "hello", token)
+        sent = self.client.calls.create.call_args.kwargs
+        self.assertFalse(self.caller.trial)
+        self.assertIn("twiml", sent)
+        self.assertNotIn("url", sent)
+
+    def test_trial_mode_uses_only_the_twilio_template(self):
+        from ai_agent.live_tools import TRIAL_VOICE_TEMPLATE_URL
+
+        caller = TwilioTestCaller({**ENV, "TWILIO_TRIAL_MODE": "true"}, self.client)
+        token = issue_token(self.first, datetime.now(timezone.utc))
+        self.assertEqual(caller.call(self.first, "hello <test>", token), "CA-test")
+        sent = self.client.calls.create.call_args.kwargs
+        self.assertTrue(caller.trial)
+        self.assertEqual(sent["url"], TRIAL_VOICE_TEMPLATE_URL)
+        self.assertEqual(
+            TRIAL_VOICE_TEMPLATE_URL,
+            "https://webhooks.twilio.com/v1/Voice/Template/voice_text_to_speech",
+        )
+        self.assertNotIn("twiml", sent)  # a trial refuses inline TwiML
+        self.assertEqual(sent["to"], ENV["HOSPITAL_TEST_NUMBER"])
+        self.assertEqual(caller.calls, [(self.first, "hello <test>")])  # our script is still kept
+
+    def test_trial_mode_still_needs_the_approval_for_this_hospital(self):
+        caller = TwilioTestCaller({**ENV, "TWILIO_TRIAL_MODE": "true"}, self.client)
+        token = issue_token(self.first, datetime.now(timezone.utc))
+        with self.assertRaises(Exception):
+            caller.call(self.second, "hello", token)
+        with self.assertRaises(Exception):
+            caller.call(self.first, "hello", object())  # no real approval token
+        self.client.calls.create.assert_not_called()
+
+    @staticmethod
+    def twilio_error(code):
+        error = Exception(f"Twilio error {code}")
+        error.code = code
+        return error
+
+    def test_trial_retries_once_without_from_when_twilio_refuses_from(self):
+        from twilio.base import values
+
+        self.client.calls.create.side_effect = [self.twilio_error(21210), SimpleNamespace(sid="CA-2")]
+        caller = TwilioTestCaller({**ENV, "TWILIO_TRIAL_MODE": "true"}, self.client)
+        token = issue_token(self.first, datetime.now(timezone.utc))
+        self.assertEqual(caller.call(self.first, "hello", token), "CA-2")
+        first, second = (c.kwargs for c in self.client.calls.create.call_args_list)
+        self.assertEqual(first["from_"], ENV["TWILIO_FROM_NUMBER"])
+        self.assertIs(second["from_"], values.unset)  # From left out of the second request
+        self.assertEqual(second["to"], ENV["HOSPITAL_TEST_NUMBER"])
+        self.assertNotIn("twiml", second)
+
+    def test_trial_does_not_retry_for_other_errors(self):
+        self.client.calls.create.side_effect = self.twilio_error(21219)  # "To" not verified
+        caller = TwilioTestCaller({**ENV, "TWILIO_TRIAL_MODE": "true"}, self.client)
+        token = issue_token(self.first, datetime.now(timezone.utc))
+        with self.assertRaises(ToolError) as raised:
+            caller.call(self.first, "hello", token)
+        self.assertIn("code 21219", str(raised.exception))
+        self.assertEqual(self.client.calls.create.call_count, 1)
+
+    def test_paid_mode_never_retries_without_from(self):
+        self.client.calls.create.side_effect = self.twilio_error(21210)
+        token = issue_token(self.first, datetime.now(timezone.utc))
+        with self.assertRaises(ToolError):
+            self.caller.call(self.first, "hello", token)
+        self.assertEqual(self.client.calls.create.call_count, 1)
+
+    def test_a_second_from_refusal_is_reported_and_not_retried_again(self):
+        self.client.calls.create.side_effect = [self.twilio_error(21210), self.twilio_error(21212)]
+        caller = TwilioTestCaller({**ENV, "TWILIO_TRIAL_MODE": "true"}, self.client)
+        token = issue_token(self.first, datetime.now(timezone.utc))
+        with self.assertRaises(ToolError) as raised:
+            caller.call(self.first, "hello", token)
+        self.assertIn("code 21212", str(raised.exception))
+        self.assertNotIn(ENV["HOSPITAL_TEST_NUMBER"], str(raised.exception))
+        self.assertEqual(self.client.calls.create.call_count, 2)
+
+    def test_trial_mode_is_off_unless_set_to_true(self):
+        for value in ("", "false", "1", "yes"):
+            with self.subTest(value=value):
+                caller = TwilioTestCaller({**ENV, "TWILIO_TRIAL_MODE": value}, self.client)
+                self.assertFalse(caller.trial)
+
     def test_approval_for_another_hospital_places_no_call(self):
         token = issue_token(self.first, datetime.now(timezone.utc))
         with self.assertRaises(Exception):

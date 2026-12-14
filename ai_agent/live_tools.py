@@ -146,6 +146,20 @@ class NtfyNotifier:
             raise ToolError(f"ntfy notification failed ({type(error).__name__})") from None
 
 
+# A Twilio trial account may only place calls that use one of Twilio's sample instructions
+# (https://www.twilio.com/docs/usage/trials/try-out-voice); inline TwiML is refused (error 400).
+TRIAL_VOICE_TEMPLATE_URL = "https://webhooks.twilio.com/v1/Voice/Template/voice_text_to_speech"
+
+
+# Twilio errors about the From number: 21210 "From not verified", 21212 "invalid From".
+TRIAL_FROM_ERRORS = (21210, 21212)
+
+
+def trial_mode(env: Mapping[str, str]) -> bool:
+    """TWILIO_TRIAL_MODE=true in .env: the account is a Twilio trial."""
+    return (env.get("TWILIO_TRIAL_MODE") or "").strip().lower() == "true"
+
+
 class TwilioTestCaller:
     """REAL Twilio voice call to HOSPITAL_TEST_NUMBER, a team phone that plays the hospital.
 
@@ -165,13 +179,31 @@ class TwilioTestCaller:
         self._client = client
         self._from = env["TWILIO_FROM_NUMBER"]
         self._to = env["HOSPITAL_TEST_NUMBER"]
+        self.trial = trial_mode(env)
         self.calls: list[tuple[Hospital, str]] = []
 
     def call(self, hospital: Hospital, script: str, token: ApprovalToken) -> str:
         require_token(token, hospital)
-        twiml = f'<Response><Say loop="2">{escape(speakable(script))}</Say></Response>'
+        if self.trial:
+            # A Twilio trial accepts only its own sample instructions, so the phone plays
+            # Twilio's message, not our script (our script stays in the case log and on the page).
+            instructions = {"url": TRIAL_VOICE_TEMPLATE_URL}
+        else:
+            instructions = {
+                "twiml": f'<Response><Say loop="2">{escape(speakable(script))}</Say></Response>'
+            }
         try:
-            placed = self._client.calls.create(to=self._to, from_=self._from, twiml=twiml)
+            try:
+                placed = self._client.calls.create(to=self._to, from_=self._from, **instructions)
+            except Exception as error:
+                # Twilio's trial page does not list From and says trial numbers can vary. If the
+                # trial refuses our From, send the same request once without it; a refused
+                # request rings nobody, so this is still at most one call.
+                if not (self.trial and getattr(error, "code", None) in TRIAL_FROM_ERRORS):
+                    raise
+                from twilio.base import values
+
+                placed = self._client.calls.create(to=self._to, from_=values.unset, **instructions)
         except Exception as error:  # the error text can contain the number, so keep only its kind
             code = getattr(error, "code", None)
             raise ToolError(
