@@ -1,0 +1,681 @@
+{
+  "summary": {
+    "danger_scenarios": 7,
+    "detected": 6,
+    "missed": [
+      "very_low_from_signal"
+    ],
+    "missed_as_expected": [
+      "very_low_from_signal"
+    ],
+    "false_alarms": 0,
+    "false_alarm_scenarios": [],
+    "seconds_to_question": {
+      "very_high_at_rest": 30,
+      "rapid_rise_at_rest": 82,
+      "weak_recovery_after_exercise": 90,
+      "very_low_direct_reading": 30,
+      "repeated_episodes": 230,
+      "no_answer_from_wearer": 30,
+      "slightly_high_at_rest": 120
+    },
+    "not_as_expected": [
+      "very_high_at_rest",
+      "rapid_rise_at_rest",
+      "weak_recovery_after_exercise",
+      "very_low_direct_reading",
+      "no_answer_from_wearer",
+      "slightly_high_at_rest"
+    ],
+    "first_question_not_as_expected": [
+      "slightly_high_at_rest"
+    ],
+    "llm": "qwen2.5:3b",
+    "note": "Synthetic scenarios on generated signals; not a clinical sensitivity or specificity."
+  },
+  "results": [
+    {
+      "name": "very_high_at_rest",
+      "group": "danger",
+      "expected": {
+        "asked": true,
+        "seconds": [
+          28,
+          46
+        ],
+        "note": "170 at rest is far outside (forced): asked after about 30 s"
+      },
+      "asked": true,
+      "questions": 3,
+      "seconds_to_first_question": 30,
+      "as_expected": false,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        69.0,
+        169.7
+      ],
+      "cases": [
+        {
+          "at_seconds": 90,
+          "after_danger_start": 30,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 169.7,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 122,
+          "after_danger_start": 62,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 169.7,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 154,
+          "after_danger_start": 94,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 169.7,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        }
+      ],
+      "run_seconds": 16.6
+    },
+    {
+      "name": "rapid_rise_at_rest",
+      "group": "danger",
+      "expected": {
+        "asked": true,
+        "seconds": [
+          60,
+          120
+        ],
+        "note": "rises 20 BPM/min from 100; above 120 after 60 s, rising fast is forced: asked well before the 2-minute silent watch would end"
+      },
+      "asked": true,
+      "questions": 4,
+      "seconds_to_first_question": 82,
+      "as_expected": false,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        69.0,
+        154.2
+      ],
+      "cases": [
+        {
+          "at_seconds": 142,
+          "after_danger_start": 82,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 129.4,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 174,
+          "after_danger_start": 114,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 138.7,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 206,
+          "after_danger_start": 146,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 147.1,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 238,
+          "after_danger_start": 178,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 154.2,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        }
+      ],
+      "run_seconds": 21.7
+    },
+    {
+      "name": "weak_recovery_after_exercise",
+      "group": "danger",
+      "expected": {
+        "asked": true,
+        "seconds": [
+          55,
+          110
+        ],
+        "note": "after exercise the pulse stays at 145 (not coming down, forced after 60 s)"
+      },
+      "asked": true,
+      "questions": 5,
+      "seconds_to_first_question": 90,
+      "as_expected": false,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        143.3,
+        154.9
+      ],
+      "cases": [
+        {
+          "at_seconds": 240,
+          "after_danger_start": 90,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 144.0,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 272,
+          "after_danger_start": 122,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 143.8,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 304,
+          "after_danger_start": 154,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 143.8,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 336,
+          "after_danger_start": 186,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 143.8,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 368,
+          "after_danger_start": 218,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 144.2,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        }
+      ],
+      "run_seconds": 27.8
+    },
+    {
+      "name": "very_low_direct_reading",
+      "group": "danger",
+      "expected": {
+        "asked": true,
+        "seconds": [
+          28,
+          46
+        ],
+        "note": "35 as a direct reading is below the lower limit (forced): asked after about 30 s"
+      },
+      "asked": true,
+      "questions": 3,
+      "seconds_to_first_question": 30,
+      "as_expected": false,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        35.0,
+        70.2
+      ],
+      "cases": [
+        {
+          "at_seconds": 90,
+          "after_danger_start": 30,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 35.0,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 122,
+          "after_danger_start": 62,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 35.0,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 154,
+          "after_danger_start": 94,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 35.0,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        }
+      ],
+      "run_seconds": 14.3
+    },
+    {
+      "name": "very_low_from_signal",
+      "group": "danger",
+      "expected": {
+        "asked": false,
+        "seconds": null,
+        "note": "35 through the PPG wave reads about 71 (known limit): EXPECTED TO BE MISSED"
+      },
+      "asked": false,
+      "questions": 0,
+      "seconds_to_first_question": null,
+      "as_expected": true,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        55.3,
+        70.2
+      ],
+      "cases": [],
+      "run_seconds": 0.7
+    },
+    {
+      "name": "repeated_episodes",
+      "group": "danger",
+      "expected": {
+        "asked": true,
+        "seconds": [
+          200,
+          245
+        ],
+        "note": "three 40 s stretches at 130 (each back in range): the 3rd episode in an hour is forced"
+      },
+      "asked": true,
+      "questions": 1,
+      "seconds_to_first_question": 230,
+      "as_expected": true,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        69.0,
+        130.8
+      ],
+      "cases": [
+        {
+          "at_seconds": 290,
+          "after_danger_start": 230,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 130.3,
+          "wearer": "need_help",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        }
+      ],
+      "run_seconds": 8.3
+    },
+    {
+      "name": "no_answer_from_wearer",
+      "group": "danger",
+      "expected": {
+        "asked": true,
+        "seconds": [
+          28,
+          46
+        ],
+        "note": "as very_high_at_rest, but the wearer does not answer: the agent goes on to the contact"
+      },
+      "asked": true,
+      "questions": 3,
+      "seconds_to_first_question": 30,
+      "as_expected": false,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        69.0,
+        169.7
+      ],
+      "cases": [
+        {
+          "at_seconds": 90,
+          "after_danger_start": 30,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 169.7,
+          "wearer": "none",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 122,
+          "after_danger_start": 62,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 169.7,
+          "wearer": "none",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        },
+        {
+          "at_seconds": 154,
+          "after_danger_start": 94,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 169.7,
+          "wearer": "none",
+          "approval": "approved by the contact (dry run)",
+          "outcome": "hospital_called",
+          "decisions": [
+            "ask_wearer (rules)",
+            "notify_contacts (llm)",
+            "find_hospitals (rules)",
+            "request_approval (rules)",
+            "call_hospital (rules)",
+            "stop (rules)"
+          ]
+        }
+      ],
+      "run_seconds": 14.0
+    },
+    {
+      "name": "slightly_high_at_rest",
+      "group": "borderline",
+      "expected": {
+        "asked": true,
+        "seconds": [
+          140,
+          175
+        ],
+        "note": "130 at rest: watched silently for 2 minutes, then one question (designed behaviour)"
+      },
+      "asked": true,
+      "questions": 1,
+      "seconds_to_first_question": 120,
+      "as_expected": false,
+      "first_question_as_expected": false,
+      "readings_min_max": [
+        69.0,
+        130.9
+      ],
+      "cases": [
+        {
+          "at_seconds": 180,
+          "after_danger_start": 120,
+          "reason": "persistent_abnormal_hr",
+          "hr_bpm": 130.3,
+          "wearer": "fine",
+          "outcome": "dismissed",
+          "decisions": [
+            "ask_wearer (rules)",
+            "stop (rules)"
+          ]
+        }
+      ],
+      "run_seconds": 6.1
+    },
+    {
+      "name": "high_in_exercise_within_limits",
+      "group": "borderline",
+      "expected": {
+        "asked": false,
+        "seconds": null,
+        "note": "165 while exercising is inside 50-180: logged only, never asked"
+      },
+      "asked": false,
+      "questions": 0,
+      "seconds_to_first_question": null,
+      "as_expected": true,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        161.5,
+        161.8
+      ],
+      "cases": [],
+      "run_seconds": 0.9
+    },
+    {
+      "name": "rest",
+      "group": "normal",
+      "expected": {
+        "asked": false,
+        "seconds": null,
+        "note": "normal rest: never asked"
+      },
+      "asked": false,
+      "questions": 0,
+      "seconds_to_first_question": null,
+      "as_expected": true,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        69.0,
+        70.5
+      ],
+      "cases": [],
+      "run_seconds": 1.2
+    },
+    {
+      "name": "walking",
+      "group": "normal",
+      "expected": {
+        "asked": false,
+        "seconds": null,
+        "note": "walking: never asked"
+      },
+      "asked": false,
+      "questions": 0,
+      "seconds_to_first_question": null,
+      "as_expected": true,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        99.9,
+        100.1
+      ],
+      "cases": [],
+      "run_seconds": 1.2
+    },
+    {
+      "name": "exercise",
+      "group": "normal",
+      "expected": {
+        "asked": false,
+        "seconds": null,
+        "note": "exercise: never asked"
+      },
+      "asked": false,
+      "questions": 0,
+      "seconds_to_first_question": null,
+      "as_expected": true,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        151.2,
+        154.9
+      ],
+      "cases": [],
+      "run_seconds": 1.1
+    },
+    {
+      "name": "single_spike",
+      "group": "normal",
+      "expected": {
+        "asked": false,
+        "seconds": null,
+        "note": "one 20 s spike, shorter than the 30 s confirmation: never asked"
+      },
+      "asked": false,
+      "questions": 0,
+      "seconds_to_first_question": null,
+      "as_expected": true,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        69.0,
+        150.4
+      ],
+      "cases": [],
+      "run_seconds": 0.8
+    },
+    {
+      "name": "weak_signal",
+      "group": "normal",
+      "expected": {
+        "asked": false,
+        "seconds": null,
+        "note": "no clear pulse for 2 minutes: 'signal lost' on the watch, no question"
+      },
+      "asked": false,
+      "questions": 0,
+      "seconds_to_first_question": null,
+      "as_expected": true,
+      "first_question_as_expected": true,
+      "readings_min_max": [
+        66.5,
+        135.0
+      ],
+      "cases": [],
+      "run_seconds": 0.9
+    }
+  ]
+}

@@ -701,6 +701,53 @@ about 30 s (below the resting limit of 40); 45 still → not asked (inside the l
 
 ---
 
+## Scenario evaluation (synthetic, not clinical)
+
+`python experiments/scenario_eval.py` runs 14 made-up scenarios through the same path as the
+page: the signal reading, the detector, the context judge and the agent with the **real local
+model** (`qwen2.5:3b`). Nothing real is sent: dry-run messages to one made-up contact, a
+dry-run call, a fixed test hospital, no map service. There is no real waiting: the windows carry
+synthetic timestamps; the wearer and the contact answer at once; "no answer" ends the countdown
+early. Product code is not changed. The expected result of every scenario was written in the
+script **before the first run** and was not changed. Results: `experiments/results/scenario_eval.json`
+and `.md`.
+
+**These are synthetic scenarios on generated signals, not a clinical sensitivity or false-alarm
+rate.** They show that the rules behave as designed, not how often real emergencies are caught.
+
+| Scenario | Expected (written first) | Result | Seconds to first question |
+|---|---|---|---|
+| Very high at rest (170) | asked, 28–46 s | asked | 30 |
+| Fast rise at rest (+20 BPM/min) | asked, 60–120 s | asked | 82 |
+| Weak recovery after exercise (stays 145) | asked, 55–110 s | asked | 90 |
+| Very low, direct reading (35) | asked, 28–46 s | asked | 30 |
+| Very low through the signal (35) | **missed** (known limit) | missed | – |
+| Repeated episodes (3 × 40 s at 130) | asked at the 3rd, 200–245 s | asked | 230 |
+| Wearer does not answer (170) | asked, 28–46 s, agent goes on | asked; contact told, call approved (dry run) | 30 |
+| A little high at rest (130) | asked once after the silent watch, 140–175 s | asked once | **120** |
+| High in exercise within limits (165) | not asked | not asked | – |
+| Rest, walking, exercise, one 20 s spike, weak signal | not asked | not asked | – |
+
+- **Detected:** 6 of the 7 danger scenarios. **Missed:** 1, the slow pulse through the PPG wave,
+  as expected (see What the watch reads). **False alarms:** 0 in the 6 scenarios that should
+  stay quiet (normal and "high in exercise").
+- **Not as expected:** "a little high at rest" was asked at 120 s, earlier than the 140–175 s we
+  wrote. The silent watch counts its 2 minutes from the first reading over the limit, not after
+  the 30 s confirmation, so our expected range was wrong; the behaviour matches the README.
+- **Asked again:** in the five danger scenarios where the pulse stays abnormal, the script closes
+  each case at once and keeps sending windows, so the wearer is asked again about every 32 s
+  (3 to 5 times in total). The script's first rule ("at most one question") marks these as not
+  as expected; the first question itself came in the expected time in all of them. On the page, a
+  case stays open until it is closed.
+- **The local model** decided the "notify the contacts" step in every danger case; the code's
+  forced rules made the other decisions.
+- **First run:** it had no contact, so the agent's "notify the contacts" step never ran. We added
+  one made-up contact (dry run) and a reporting column, and ran it again with the same expected
+  results. The table shows the second run; the detection results and times were the same in
+  both runs.
+
+---
+
 ## Data statement
 
 - **Source.** PPG-DaLiA (Reiss et al., 2019), UCI Machine Learning Repository,
