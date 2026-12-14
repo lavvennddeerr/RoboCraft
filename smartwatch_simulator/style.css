@@ -279,8 +279,85 @@ body {
 
 .home-actions {
   display: grid;
-  grid-template-columns: 1.4fr 0.8fr;
+  grid-template-columns: 1.25fr 1fr 0.75fr;
+  gap: 5px;
+}
+
+.home-actions .btn {
+  padding: 7px 4px;
+  font-size: 10.5px;
+}
+
+/* دليل النبض: عرض صغير داخل الساعة */
+.guide-view {
+  justify-content: flex-start;
+  gap: 7px;
+}
+
+.guide-card {
+  background: var(--card-bg);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 16px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 6px;
+  text-align: center;
+}
+
+.guide-now {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.guide-now strong {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.guide-case {
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.guide-source {
+  display: block;
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.guide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  text-decoration: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.guide-link[hidden] {
+  display: none;
+}
+
+.guide-link .globe {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+.guide-note {
+  font-size: 10px;
+  color: var(--text-dim);
+  text-align: center;
 }
 
 /* الأزرار */

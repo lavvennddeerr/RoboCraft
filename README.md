@@ -362,6 +362,21 @@ through the same detector, local model and agent as every other case, and contin
 another button is pressed. Examples: `130` still → watched silently, then one question after
 about 2 minutes; `150` with exercise → nothing is asked (exercise limits 50–180 BPM).
 
+**دليل النبض** (a button on the watch's home screen). It opens a small view on the watch itself:
+`نبضك الآن X` with the movement, one line naming the case, a link **افهم نبضك** 🌐 to a Mayo Clinic
+page in Arabic (new tab), and **معلومات عامة وليست تشخيصاً**. General information only:
+- Four cases: normal (60–100), high at rest (over 100, still), high during exercise (over 100,
+  moving), low (under 60). These are the usual ranges of the linked pages, **not** the alert
+  limits, which do not change.
+- The local model picks the case from watch data only: pulse, movement, trend and expected
+  pulse. It returns a case name and no text; the line on the watch is fixed text. Code checks
+  that the name fits the reading. If it does not, if the model is off, or after 10 s, code picks.
+  The model is asked only when the button is pressed, and only while the watch is quiet (no
+  silent watch, no question, no case). Otherwise code picks, so the model cannot delay an alert.
+- Any alert or question closes the view at once. The link carries no data. The pages refuse
+  automated readers (HTTP 403), so their text could not be checked: each link opens its page
+  at the top, without a highlighted sentence (`#:~:text=`).
+
 **Reading the situation** (the nine buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
 الحالة**, at the bottom of the page under **تفاصيل القرار** (closed by default; click to open), shows the facts the code computes now and, when an episode reaches the
 check, what decided it: the LLM, the code rules (قواعد الكود), or the safe fallback (بديل آمن).

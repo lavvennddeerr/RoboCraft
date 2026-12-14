@@ -52,8 +52,8 @@ class LLMConfig:
 
 
 # The jobs the model does, each with its own status: wording the check-in, reading a typed
-# reply, the briefing summary, the agent planner and the context judge.
-JOBS = ("checkin", "reply", "briefing", "planner", "context_judge")
+# reply, the briefing summary, the agent planner, the context judge, and the "دليل النبض" case.
+JOBS = ("checkin", "reply", "briefing", "planner", "context_judge", "pulse_guide")
 VALIDATION_WARNING = "local LLM {job} answer rejected ({problem}); deterministic fallback used"
 
 

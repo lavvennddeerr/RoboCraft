@@ -40,6 +40,7 @@ const views = {
   escalation: document.getElementById("viewEscalation"),
   call: document.getElementById("viewCall"),
   profile: document.getElementById("viewProfile"),
+  guide: document.getElementById("viewGuide"),
 };
 
 function showView(name) {
@@ -332,6 +333,8 @@ function applySnapshot(snapshot) {
     elements.hospitalList.replaceChildren();
     renderedHospitalsKey = "";
     showView("escalation");
+  } else if (state.view === "guide" && !GUIDE_CLOSES_ON.includes(snapshot.phase)) {
+    // "دليل النبض" stays open only while nothing needs the wearer (see GUIDE_CLOSES_ON)
   } else if (!views.profile.classList.contains("active")) {
     showView("home");
   }
@@ -1020,6 +1023,74 @@ document.getElementById("modeNormalBtn").addEventListener("click", () => {
 document.getElementById("modePatientBtn").addEventListener("click", () => {
   postJson("/api/mode", { mode: "patient" }).catch(showError);
 });
+
+/* ---------------- "دليل النبض" on the watch ----------------
+   General information only. It reads the latest reading; it never changes detection, questions,
+   alerts, calls or notifications. Any alert, question or case closes it at once (the branches
+   above show their own screen; GUIDE_CLOSES_ON sends it home otherwise). */
+
+const GUIDE_CLOSES_ON = ["wearer_check", "approval", "processing", "complete", "error", "alert", "alert_open"];
+const GUIDE_PAGE = "https://www.mayoclinic.org/ar/";
+let guideRequest = 0;
+
+function guideMovement(movement) {
+  if (movement === null || movement === undefined) return ["—", "pill pill-rest"];
+  if (movement >= 0.1) return ["حركة", "pill pill-move"];
+  return movement >= 0.05 ? ["حركة خفيفة", "pill pill-move"] : ["ساكن", "pill pill-rest"];
+}
+
+async function openGuide() {
+  const snapshot = state.snapshot;
+  if (!snapshot || GUIDE_CLOSES_ON.includes(snapshot.phase)) return;
+  guideRequest += 1;
+  const mine = guideRequest;
+  const hr = snapshot.hr_bpm;
+  document.getElementById("guideHr").textContent = hr === null ? "—" : Math.round(hr);
+  const [moveText, moveClass] = guideMovement(snapshot.movement_g);
+  const move = document.getElementById("guideMove");
+  move.textContent = moveText;
+  move.className = moveClass;
+  const caseLine = document.getElementById("guideCase");
+  caseLine.textContent = "جارٍ اختيار الحالة…";
+  const link = document.getElementById("guideLink");
+  link.hidden = true;
+  link.removeAttribute("href");
+  showView("guide");
+  try {
+    const response = await fetch("/api/pulse-guide", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const guide = await response.json();
+    if (mine !== guideRequest || state.view !== "guide") return; // closed meanwhile
+    if (!response.ok) throw new Error(guide.error || `HTTP ${response.status}`);
+    document.getElementById("guideHr").textContent = guide.hr_bpm;
+    move.textContent = guide.movement;
+    move.className = guideMovement(snapshot.movement_g)[1];
+    caseLine.textContent = `الحالة: ${guide.line}`;
+    const source = document.createElement("span");
+    source.className = "guide-source";
+    source.textContent = guide.source === "llm" ? "اختارها النموذج المحلي" : "اختارها الكود";
+    caseLine.appendChild(source);
+    if (typeof guide.url === "string" && guide.url.startsWith(GUIDE_PAGE)) {
+      link.href = guide.url;
+      link.hidden = false;
+    }
+  } catch (error) {
+    if (mine === guideRequest && state.view === "guide") {
+      caseLine.textContent = "تعذّر اختيار الحالة الآن";
+    }
+  }
+}
+
+function closeGuide() {
+  guideRequest += 1;
+  showView("home");
+}
+
+document.getElementById("btnOpenGuide").addEventListener("click", openGuide);
+document.getElementById("btnGuideBack").addEventListener("click", closeGuide);
 
 /* ---------------- the judge's own case ---------------- */
 

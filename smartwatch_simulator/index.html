@@ -56,8 +56,29 @@
 
               <div class="home-actions">
                 <button id="btnTriggerAlert" class="btn btn-warn">محاكاة نبض خطر</button>
+                <button id="btnOpenGuide" class="btn btn-ghost">دليل النبض</button>
                 <button id="btnOpenProfile" class="btn btn-ghost">الحدود</button>
               </div>
+            </section>
+
+            <!-- دليل النبض: معلومات عامة فقط. يُغلق فوراً عند أي تنبيه أو سؤال -->
+            <section id="viewGuide" class="screen-view guide-view">
+              <div class="profile-title">دليل النبض</div>
+              <div class="guide-card">
+                <div class="guide-now">نبضك الآن <strong id="guideHr">—</strong></div>
+                <span id="guideMove" class="pill pill-rest">—</span>
+                <div id="guideCase" class="guide-case">جارٍ اختيار الحالة…</div>
+                <a id="guideLink" class="guide-link" target="_blank" rel="noopener noreferrer"
+                   referrerpolicy="no-referrer" hidden>
+                  <svg class="globe" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z" />
+                  </svg>
+                  افهم نبضك
+                </a>
+              </div>
+              <div class="guide-note">معلومات عامة وليست تشخيصاً</div>
+              <button id="btnGuideBack" class="btn btn-ghost">رجوع</button>
             </section>
 
             <!-- الشاشة 2: تنبيه مرتدي الساعة والعد التنازلي 30 ثانية -->

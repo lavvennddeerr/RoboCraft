@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import threading
@@ -41,6 +42,7 @@ from ai_agent.models import (
     ToolError,
     haversine_km,
 )
+from ai_agent import pulse_guide
 from ai_agent.ntfy_approval import POLL_SECONDS, NtfyApprovalRequest
 from ai_agent.context import BackgroundJudge
 from ai_agent.personal import PersonalPulse
@@ -437,6 +439,24 @@ class SimulatorRuntime:
             self._response_source = None
             self._response_warning = None
             return self.snapshot()
+
+    # The watch is quiet: no silent watch, no question, no case. Only then may the "دليل النبض"
+    # button ask the local model (which must never make the judge before a question wait).
+    QUIET_PHASES = ("normal", "remeasure", "signal_lost", "calibrating")
+
+    def pulse_guide(self) -> dict[str, Any]:
+        """The "دليل النبض" button: which information page fits the latest reading. Reads the
+        latest window only; detection, questions, alerts, calls and notifications are untouched."""
+        with self._condition:
+            hr, movement = self._last_hr, self._last_movement
+            if hr is None or movement is None or not math.isfinite(hr):
+                raise RuntimeError("no reading from the watch yet")
+            trend = list(self._hr_history)
+            expected = self.personal.expected_bpm if self.personal.selected is not None else None
+            quiet = self._phase in self.QUIET_PHASES and not self._worker_running()
+        guide = pulse_guide.choose(hr, movement, trend, expected, self.assistant, use_model=quiet)
+        self.assistant.report_job("pulse_guide", guide.source == "llm", guide.note or None)
+        return guide.to_dict(hr, movement)
 
     def clear_case(self) -> dict[str, Any]:
         """Close a finished case and keep monitoring with the same mode and calibrated profile.
@@ -1122,6 +1142,8 @@ def build_handler(runtime: SimulatorRuntime) -> type[SimpleHTTPRequestHandler]:
                     response = runtime.respond_approval(
                         body.get("approved"), body.get("hospital_index")
                     )
+                elif path == "/api/pulse-guide":
+                    response = runtime.pulse_guide()
                 elif path == "/api/reset":
                     response = runtime.reset()
                 elif path == "/api/clear-case":
