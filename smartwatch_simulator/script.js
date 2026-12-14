@@ -719,7 +719,17 @@ class Vitals {
       this.moveTarget = 0.012;
       this.tau = 3;
       this.loose = true;
+    } else if (name === "custom") {
+      // the judge's own case: their pulse and movement (set by setCustom)
+      this.base = this.customBpm;
+      this.moveTarget = this.customMove;
+      this.tau = 4;
     }
+  }
+
+  setCustom(bpm, move) {
+    this.customBpm = bpm;
+    this.customMove = move;
   }
 
   tick(dt) {
@@ -983,6 +993,26 @@ document.getElementById("modeNormalBtn").addEventListener("click", () => {
 });
 document.getElementById("modePatientBtn").addEventListener("click", () => {
   postJson("/api/mode", { mode: "patient" }).catch(showError);
+});
+
+/* ---------------- the judge's own case ---------------- */
+
+const MOVE_NAMES = { "0.012": "ساكن", "0.08": "حركة خفيفة", "0.3": "مشي", "0.6": "تمرين" };
+document.getElementById("customStart").addEventListener("click", () => {
+  const out = document.getElementById("customResult");
+  const bpm = Number(document.getElementById("customBpm").value);
+  const moveText = document.getElementById("customMove").value;
+  if (!Number.isFinite(bpm) || bpm < 35 || bpm > 220) {
+    out.className = "jury-result high";
+    out.textContent = "أدخل نبضاً بين 35 و220";
+    return;
+  }
+  markScenario(null);
+  stopSequence();
+  vitals.setCustom(bpm, Number(moveText));
+  setScenario("custom");
+  out.className = "jury-result";
+  out.textContent = `بدأت حالتك: ${bpm} BPM، ${MOVE_NAMES[moveText]}. تابع الساعة وتفاصيل القرار.`;
 });
 
 /* ---------------- jury panel ---------------- */

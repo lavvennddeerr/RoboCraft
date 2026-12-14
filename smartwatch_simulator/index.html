@@ -207,6 +207,23 @@
       <small class="sim-disclaimer">بيانات مولّدة؛ لا يوجد اتصال بساعة حقيقية. المكالمات تجريبية فقط.</small>
     </aside>
 
+    <!-- حالة يختارها المحكّم: نبض وحركة من عنده، تمر في المسار الكامل نفسه (الكاشف، النموذج، الوكيل) -->
+    <aside class="jury-panel custom-case">
+      <span class="sim-label">جرّب حالتك:</span>
+      <label class="sim-label" for="customBpm">النبض</label>
+      <input id="customBpm" type="number" min="35" max="220" step="1" placeholder="مثال: 130" />
+      <label class="sim-label" for="customMove">الحركة</label>
+      <select id="customMove">
+        <option value="0.012">ساكن</option>
+        <option value="0.08">حركة خفيفة</option>
+        <option value="0.3">مشي</option>
+        <option value="0.6">تمرين</option>
+      </select>
+      <button id="customStart" class="ctrl-btn">ابدأ</button>
+      <div id="customResult" class="jury-result" role="status"></div>
+      <small class="sim-disclaimer">تولّد الصفحة إشارة اصطناعية بهذا النبض وهذه الحركة وترسلها كل ثانيتين، فتمر في الكاشف والنموذج والوكيل كأي حالة أخرى. يبقى النبض كما هو حتى تضغط زراً آخر.</small>
+    </aside>
+
     <!-- لوحة التحكيم: أدخل نبضاً واعرف دلالته لهذا المستخدم -->
     <aside class="jury-panel">
       <span class="sim-label">لوحة التحكيم:</span>

@@ -39,6 +39,10 @@ The system consists of four main components:
   20 BPM over, with no forced rule): watched silently for up to 2 minutes (`MILD_WATCH_SECONDS`);
   back in range means the wearer is never asked; still high at the end means one question. The
   forced cases are asked once after 30 s, as before.
+- Slow windows (a browser tab in the background sends about one a minute): an abnormal reading
+  right after another one, with no reading in between, continues the same stretch for up to 90 s
+  (`slow_window_seconds`). A pulse that stays high is still asked about and counts as one
+  episode; before, each slow window counted as a new episode and the wearer was never asked.
 - Supports personalized resting heart-rate ranges and persistence settings through `PatientProfile`,
   learned automatically in patient mode (`ai_agent/calibration.py`).
 - With a person selected (S1–S15, `ai_agent/personal.py`): the gap between the actual pulse and the
@@ -350,6 +354,13 @@ motion windows every 2 s and the Python model estimates the heart rate from them
 | نبض مرتفع مستمر أثناء الراحة | 145–172 BPM, no movement (25 or more over the limit: a forced case) | Alert after about 30–40 s, then one 30 s question on the watch |
 | محاكاة نبض خطر (on the watch) or the side (SOS) button | Same as the row above | Same as the row above |
 | إعادة ضبط | Back to normal mode and resting data | |
+
+**Your own case** (**جرّب حالتك**, under the scenario buttons). Type any pulse from 35 to
+220 (**النبض**), choose the movement (**الحركة**: still, light movement, walking or exercise)
+and press **ابدأ**. The page generates windows with that pulse and movement every 2 s. They go
+through the same detector, local model and agent as every other case, and continue until
+another button is pressed. Examples: `130` still → watched silently, then one question after
+about 2 minutes; `150` with exercise → nothing is asked (exercise limits 50–180 BPM).
 
 **Reading the situation** (the nine buttons under سيناريوهات قراءة الحالة). The panel **🔎 قراءة
 الحالة**, at the bottom of the page under **تفاصيل القرار** (closed by default; click to open), shows the facts the code computes now and, when an episode reaches the

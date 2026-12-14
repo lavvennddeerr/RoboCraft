@@ -100,6 +100,11 @@ class DetectorConfig:
     # waits until the wearer has been inactive for 10 minutes, which is far fewer false alarms.
     persist_seconds: float = 30.0
     gap_seconds: float = 20.0  # unreadable windows shorter than this do not restart the timer
+    # Windows that arrive slowly (a browser tab in the background sends about one a minute): an
+    # abnormal reading right after another one, with no reading in between, continues the same
+    # stretch even after more than gap_seconds, up to this long. So a pulse that stays high is
+    # still asked about and counts as one episode. A longer silence starts a new stretch.
+    slow_window_seconds: float = 90.0
     signal_lost_seconds: float = 60.0
     cooldown_seconds: float = 600.0  # after "I'm OK" (dismissed alert), stay quiet this long
     # ...unless the pulse goes this much further out of range than when the alert was dismissed.
@@ -119,7 +124,7 @@ class DetectorConfig:
             "persist_seconds", "gap_seconds", "signal_lost_seconds", "cooldown_seconds",
             "snooze_break_bpm", "recovery_seconds", "min_exercise_seconds",
             "ask_ahead_seconds", "hold_seconds", "mild_watch_seconds", "mild_recheck_seconds",
-            "close_watch_seconds",
+            "close_watch_seconds", "slow_window_seconds",
         ):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")
@@ -209,6 +214,7 @@ class EmergencyDetector:
         self._snooze_excess = 0.0  # how far out of range the pulse was when "I'm OK" was said
         self._last_excess = 0.0  # how far out of range the latest clear reading was
         self._last_time: datetime | None = None
+        self._previous_time: datetime | None = None
         self._moving_since: datetime | None = None  # start of the current stretch of movement
         self._last_moving: datetime | None = None
         self._recovery_until: datetime | None = None  # exercise limits apply until then
@@ -256,6 +262,7 @@ class EmergencyDetector:
     def update(self, reading: Reading) -> Decision:
         if self._last_time is not None and reading.time < self._last_time:
             raise ValueError("readings must arrive in time order")
+        self._previous_time = self._last_time  # the reading before this one (any kind)
         self._last_time = reading.time
         hr = reading.hr_bpm
         self._expected = (
@@ -350,10 +357,16 @@ class EmergencyDetector:
             if self._last_abnormal is not None
             else math.inf
         )
-        if self._since is None or gap > self.config.gap_seconds:
+        # Slow windows: nothing arrived in between, so nothing said the pulse came back.
+        slow = (
+            self._last_abnormal is not None
+            and self._last_abnormal == self._previous_time
+            and gap <= self.config.slow_window_seconds
+        )
+        if self._since is None or (gap > self.config.gap_seconds and not slow):
             self._since = reading.time
         self._last_abnormal = reading.time
-        self.context.note_abnormal(reading.time)
+        self.context.note_abnormal(reading.time, continues=slow)
         self.facts = self.context.facts(
             reading.time, activity, self._limits, excess, self._since, self._expected
         )

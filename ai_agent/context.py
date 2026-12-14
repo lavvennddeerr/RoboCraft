@@ -148,9 +148,13 @@ class ContextTracker:
             self._recent.popleft()
         self._episode.append((time, hr, movement, activity))
 
-    def note_abnormal(self, time: datetime) -> None:
-        """A clear reading outside the limits. A new episode starts after a quiet gap."""
-        if self._last_abnormal is None or (time - self._last_abnormal).total_seconds() > EPISODE_GAP_SECONDS:
+    def note_abnormal(self, time: datetime, continues: bool = False) -> None:
+        """A clear reading outside the limits. A new episode starts after a quiet gap, unless
+        the detector says the stretch continues (slow windows with nothing in between)."""
+        if not continues and (
+            self._last_abnormal is None
+            or (time - self._last_abnormal).total_seconds() > EPISODE_GAP_SECONDS
+        ):
             self._episodes.append(time)
             self._episode.clear()  # a new episode: keep only its own readings
             if self._recent:
