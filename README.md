@@ -287,7 +287,7 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 | `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS` | Optional **local** model (loopback only, timeout up to 10 s); see Optional: local LLM |
 | `AGENT_PLANNER` | `fixed` to use the fixed plan even when the LLM is configured |
 | `CONTEXT_JUDGE` | `off` to keep the LLM out of reading the situation (always check at 30 s) |
-| `TWILIO_*` (including `TWILIO_VOICE_ALERTS`), `TEST_PHONE_NUMBER`, `HOSPITAL_TEST_NUMBER` | SMS and call to the emergency contact; real call to the team phone that plays the hospital (see Twilio setup) |
+| `TWILIO_*` (including `TWILIO_VOICE_ALERTS` and `TWILIO_TRIAL_MODE`), `TEST_PHONE_NUMBER`, `HOSPITAL_TEST_NUMBER` | SMS and call to the emergency contact; real call to the team phone that plays the hospital (see Twilio setup) |
 
 > Keep your `.env` file private. Never commit API credentials, tokens, or personal information.
 > Docker never copies `.env` into the image; Compose passes it in at run time if it exists.
@@ -298,7 +298,7 @@ the settings below can be added to `.env` the same way (`NAME=value`):
 python -m unittest discover -s tests -t .
 ```
 
-The project includes **354 unit tests**; the run ends with `OK (skipped=6)`. They need neither
+The project includes **363 unit tests**; the run ends with `OK (skipped=6)`. They need neither
 internet nor Ollama, and they send nothing. The 6 skipped tests check typed replies, the
 situation reading and the model's wording against the real local model; with Ollama running and the LLM settings in
 `.env`, run them with:
@@ -459,6 +459,16 @@ the contact gets 120 s to answer on the phone.
 After approval, if `HOSPITAL_TEST_NUMBER` is set, the agent places a **real call to the team's
 own phone, which plays the hospital**, and reads the briefing aloud. A real hospital is never
 called. Without `HOSPITAL_TEST_NUMBER` the call stays a dry run.
+
+**Twilio trial account:** set `TWILIO_TRIAL_MODE=true` in `.env`. A trial refuses calls that carry
+our own text (inline TwiML, error 400), so in trial mode the call uses Twilio's sample template
+(`https://webhooks.twilio.com/v1/Voice/Template/voice_text_to_speech`, see
+<https://www.twilio.com/docs/usage/trials/try-out-voice>). **The phone then plays Twilio's own
+sample message, not our briefing**; our briefing is still shown on the page and kept in the case
+log. A trial can only call verified numbers in your own country. If the trial refuses the
+`TWILIO_FROM_NUMBER` (Twilio error 21210 or 21212), the same request is sent once more without a
+From number; a refused request rings nobody, so it is still one call at most. With
+`TWILIO_TRIAL_MODE` blank (paid account) the call reads our briefing, as before.
 
 #### Twilio setup
 

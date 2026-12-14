@@ -762,6 +762,7 @@ class SimulatorRuntime:
                 "channel_notes": self.channel_notes,
                 "call_mode": (
                     "real call to the team's test phone (stands in for the hospital)"
+                    + ("; Twilio trial: it plays Twilio's sample message" if self._call_is_trial() else "")
                     if self._call_is_real()
                     else "dry-run; no phone call is made"
                 ),
@@ -849,6 +850,8 @@ class SimulatorRuntime:
                     detail = (
                         "REAL call placed to the team's test phone, which stands in for "
                         f"{result.hospital.name}; the hospital itself was not called"
+                        + ("; Twilio trial: the phone plays Twilio's sample message"
+                           if self._call_is_trial() else "")
                     )
                 else:
                     detail = "DRY RUN: approval recorded; no phone call was made"
@@ -935,6 +938,10 @@ class SimulatorRuntime:
     def _call_is_real(self) -> bool:
         """True when an approved call really rings the team's test phone, not a dry run."""
         return isinstance(self.caller, TwilioTestCaller)
+
+    def _call_is_trial(self) -> bool:
+        """True when the real call uses the Twilio trial template (Twilio's own message)."""
+        return self._call_is_real() and bool(getattr(self.caller, "trial", False))
 
     def _confirm_call_result(self, result: CaseResult) -> None:
         """After a phone approval and a real call attempt, tell the contact what happened."""
