@@ -1,6 +1,9 @@
 """The wearer's consent to put a map link in the contact's ntfy alert."""
+import io
+import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -9,7 +12,7 @@ from ai_agent.llm import LLMConfig, TriageAssistant
 from ai_agent.models import Contact, Location, ToolError
 from ai_agent.ntfy_approval import without_location
 from ai_agent.settings import Settings
-from ai_agent.simulator import SimulatorRuntime
+from ai_agent.simulator import CONSENT_PATH, SimulatorRuntime, read_consent, save_consent
 from ai_agent.tools import DryRunCaller
 from data_processing.synthetic import make_window
 
@@ -116,6 +119,44 @@ class RuntimeConsentTests(unittest.TestCase):
             line = sender.shared_location()
             self.assertEqual(line, location_line(BROWSER))
             self.assertNotIn(CONFIGURED_LOCATION_NOTE, line)
+
+    def test_the_choice_survives_a_restart_and_only_the_choice_is_saved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "logs" / "location_consent.json"
+            make = lambda: SimulatorRuntime(  # noqa: E731
+                Settings(location=CONFIGURED), FakeEstimator(), FixedFinder(),
+                ContactAlertSender(ntfy=FakeNtfy()), DryRunCaller(), log_path=Path(folder) / "c.jsonl",
+                assistant=TriageAssistant(LLMConfig(), lambda *_: None), consent_path=path,
+            )
+            first = make()
+            self.assertFalse(first.snapshot()["share_location"])  # nothing saved yet: the step shows
+            first.share_location(True)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"share_location": True})
+            self.assertNotIn("32.55", path.read_text(encoding="utf-8"))  # never the position
+            self.assertTrue(make().snapshot()["share_location"])  # after a restart: still on
+            make().share_location(False)  # turned off from the box
+            self.assertFalse(make().snapshot()["share_location"])
+
+    def test_a_broken_or_missing_file_means_no(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "consent.json"
+            self.assertFalse(read_consent(path))
+            for text in ("not json", "[]", '{"share_location": "yes"}'):
+                path.write_text(text, encoding="utf-8")
+                self.assertFalse(read_consent(path))
+            self.assertFalse(read_consent(None))
+
+    def test_a_failed_save_does_not_stop_the_watch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            blocker = Path(folder) / "file"
+            blocker.write_text("x", encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                save_consent(blocker / "consent.json", True)  # its folder is a file: cannot save
+
+    def test_the_saved_choice_is_ignored_by_git(self):
+        root = Path(__file__).resolve().parents[1]
+        ignored = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn(CONSENT_PATH.relative_to(root).as_posix(), ignored)
 
     def test_only_true_or_false(self):
         with tempfile.TemporaryDirectory() as folder:

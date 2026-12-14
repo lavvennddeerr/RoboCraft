@@ -886,3 +886,32 @@ body {
 .decision-details > .agent-panel + .agent-panel:not([hidden]) {
   margin-top: 8px;
 }
+
+/* خطوة الإعداد الأولية لإرسال الموقع (فوق شاشة الساعة) */
+.watch-screen {
+  position: relative;
+}
+
+.setup-step {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 22px;
+  border-radius: 38px;
+  background: var(--screen-bg);
+  text-align: center;
+}
+
+.setup-step[hidden] {
+  display: none;
+}
+
+.setup-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+}

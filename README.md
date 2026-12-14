@@ -820,10 +820,16 @@ Safety and current prototype limits:
 - ntfy topics are public to anyone who knows the URL. The location (which may be real browser
   GPS) is therefore sent only by SMS; the ntfy copies have coordinates and map links removed.
   `SIMULATOR_ENABLE_NTFY=true` turns ntfy on with a random topic printed by the server.
-- **Sharing the location with the contact (the wearer's choice).** Under the scenario buttons
-  there is a checkbox: **أوافق على إرسال موقعي لجهة الاتصال عند الطوارئ**. It is off by default,
-  and off again after every page reload and every restart of the server (it is kept in memory
-  only). Only when it is ticked, the contact's ntfy alert gets one extra line in plain text: an
+- **Sharing the location with the contact (the wearer's choice).** When the page opens and
+  sharing is off, the watch shows a setup step: **تفعيل إرسال الموقع لجهة الاتصال عند
+  الطوارئ؟** with **فعّل الموقع** and **بدون موقع**. **فعّل الموقع** asks the browser for the
+  location permission and ticks the checkbox under the scenario buttons (**أوافق على إرسال موقعي
+  لجهة الاتصال عند الطوارئ**). The choice (only `true`/`false`, never the position) is kept in
+  `logs/location_consent.json`, a local file ignored by git, so it stays on after a page reload
+  and a restart, and the step does not show again. **بدون موقع** saves nothing, so the step
+  shows again next time. Unticking the box turns sharing off (and saves that). The step is hidden
+  during any emergency, so it never covers an alert. Only when sharing is on, the contact's ntfy
+  alert gets one extra line in plain text: an
   OpenStreetMap link to the same position the hospital search uses. If that is the configured
   position (not the browser's), the line also says **موقع محدد مسبقاً، وليس مباشراً**. When it
   is not ticked, the alert is exactly as before. The position is not saved anywhere, and the

@@ -68,6 +68,32 @@ PHONE_APPROVAL_SECONDS = 120.0  # default time for a contact to answer on their 
 TWILIO_KEYS = ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER")
 
 
+# The wearer's choice about sharing the location (true/false only, never the position). Local
+# file, ignored by git.
+CONSENT_PATH = Path(__file__).resolve().parents[1] / "logs" / "location_consent.json"
+
+
+def read_consent(path: Path | None) -> bool:
+    """The saved choice; anything missing or unreadable means "no"."""
+    if path is None:
+        return False
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("share_location") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def save_consent(path: Path | None, share: bool) -> None:
+    """Keep only the choice. A failure is printed and ignored: it never stops the watch."""
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"share_location": share}), encoding="utf-8")
+    except OSError as error:
+        print(f"[location consent] could not save the choice ({type(error).__name__})", flush=True)
+
+
 # A typed pulse is sent as a direct reading only below what the signal reading handles
 # (README, "What the watch reads"): the page sends it under 50 BPM still and under 100 BPM
 # while walking or exercising. 100 BPM and up always goes through the signal reading.
@@ -291,6 +317,7 @@ class SimulatorRuntime:
         phone_approval: NtfyApprovalRequest | None = None,
         channel_notes: list[str] | None = None,
         personal: PersonalPulse | None = None,
+        consent_path: Path | None = None,
     ) -> None:
         self.settings = settings
         # When set, the emergency contact approves the hospital call on their phone, not the wearer.
@@ -346,9 +373,11 @@ class SimulatorRuntime:
         self._calibration_skipped = 0
         self._profile = None
         self._current_location = settings.location
-        # The wearer's consent to put a map link in the contact's ntfy alert. Kept in memory only:
-        # off at every start, set only by the page's checkbox; the position is never saved.
-        self._share_location = False
+        # The wearer's consent to put a map link in the contact's ntfy alert. Set only by the page
+        # (the setup step or the checkbox). With consent_path, the CHOICE (true/false) is kept in
+        # that local file so it survives a restart; the position itself is never saved.
+        self.consent_path = consent_path
+        self._share_location = read_consent(consent_path)
         if isinstance(sms, ContactAlertSender):
             sms.shared_location = self._shared_location_line
         self._alert_info: AlertInfo | None = None
@@ -394,6 +423,7 @@ class SimulatorRuntime:
             assistant=TriageAssistant.from_env(),
             phone_approval=phone_approval,
             channel_notes=notes,
+            consent_path=CONSENT_PATH,
         )
 
     def select_person(self, person: str | None) -> dict[str, Any]:
@@ -1097,6 +1127,7 @@ class SimulatorRuntime:
             raise ValueError("share must be true or false")
         with self._condition:
             self._share_location = share
+        save_consent(self.consent_path, share)
         return self.snapshot()
 
     def _shared_location_line(self) -> str | None:

@@ -134,6 +134,14 @@
               <button id="btnBackHome" class="btn btn-ghost">رجوع للساعة</button>
             </section>
 
+            <!-- خطوة الإعداد الأولية: تظهر عند فتح الصفحة ما دام إرسال الموقع غير مفعّل.
+                 تختفي تلقائياً أثناء أي حالة طوارئ، فلا تغطي التنبيه -->
+            <section id="setupStep" class="setup-step" hidden>
+              <div class="setup-title">تفعيل إرسال الموقع لجهة الاتصال عند الطوارئ؟</div>
+              <button id="setupEnable" class="btn btn-safe">فعّل الموقع</button>
+              <button id="setupSkip" class="btn btn-ghost">بدون موقع</button>
+            </section>
+
             <!-- نقاط التنقل السفلية داخل الساعة -->
             <footer class="screen-dots">
               <span class="dot active" data-dot="home"></span>

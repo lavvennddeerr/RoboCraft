@@ -210,6 +210,7 @@ function showProcessing() {
 
 function applySnapshot(snapshot) {
   state.snapshot = snapshot;
+  renderConsent(snapshot);
   if (snapshot.phase !== "wearer_check") state.answered = false;
 
   if (!state.geolocationActive && snapshot.fallback_location) {
@@ -1113,14 +1114,47 @@ function drawPpgWave() {
 
 /* ---------------- consent to share the location with the contact ---------------- */
 
-// Off by default and after every reload: the page always starts by telling the server "no".
+// The server keeps the choice (a local file, the choice only). The box follows it. While it is
+// off, the setup step shows on the watch when the page opens; "بدون موقع" hides it until the
+// next page load. The step never covers an emergency.
 const shareLocationBox = document.getElementById("shareLocation");
+const setupStep = document.getElementById("setupStep");
+const EMERGENCY_PHASES = ["processing", "wearer_check", "approval"];
 shareLocationBox.checked = false;
-function sendShareLocation() {
-  postJson("/api/share-location", { share: shareLocationBox.checked }).catch(showError);
+state.setupSkipped = false;
+state.consentKnown = false;
+
+function sendShareLocation(share) {
+  shareLocationBox.checked = share;
+  return postJson("/api/share-location", { share }).catch(showError);
 }
-shareLocationBox.addEventListener("change", sendShareLocation);
-sendShareLocation();
+
+function renderConsent(snapshot) {
+  if (typeof snapshot.share_location !== "boolean") return;
+  if (!state.consentChanging) shareLocationBox.checked = snapshot.share_location;
+  state.consentKnown = true;
+  setupStep.hidden =
+    snapshot.share_location || state.setupSkipped || EMERGENCY_PHASES.includes(snapshot.phase);
+}
+
+shareLocationBox.addEventListener("change", async () => {
+  // turned off from the box: the step shows again next time the page opens, not right now
+  if (!shareLocationBox.checked) state.setupSkipped = true;
+  state.consentChanging = true;
+  await sendShareLocation(shareLocationBox.checked);
+  state.consentChanging = false;
+});
+document.getElementById("setupEnable").addEventListener("click", async () => {
+  setupStep.hidden = true;
+  startGeolocation(); // the browser asks for the location permission (if it has not yet)
+  state.consentChanging = true;
+  await sendShareLocation(true);
+  state.consentChanging = false;
+});
+document.getElementById("setupSkip").addEventListener("click", () => {
+  state.setupSkipped = true; // not saved: the step shows again next time
+  setupStep.hidden = true;
+});
 
 /* ---------------- start ---------------- */
 
