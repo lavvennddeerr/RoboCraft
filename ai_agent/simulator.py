@@ -31,6 +31,7 @@ from ai_agent.live_tools import (
     NominatimFinder,
     NtfyNotifier,
     TwilioTestCaller,
+    LIVE_LOCATION_SOURCES,
     TwilioVoiceAlert,
     location_line,
 )
@@ -399,7 +400,9 @@ class SimulatorRuntime:
         self._learner: AutoBaselineLearner | None = None
         self._calibration_skipped = 0
         self._profile = None
-        self._current_location = settings.location
+        # Only the browser's live position is used. There is no fixed fallback position: without
+        # it, the agent cannot search for hospitals and says so.
+        self._current_location: Location | None = None
         # The wearer's consent to put a map link in the contact's ntfy alert. Set only by the page
         # (the setup step or the checkbox). With consent_path, the CHOICE (true/false) is kept in
         # that local file so it survives a restart; the position itself is never saved.
@@ -472,7 +475,6 @@ class SimulatorRuntime:
             self.detector.reset()
             self.detector.profile = self._base_profile
             self._mode = mode
-            self._current_location = self.settings.location
             self._profile = None
             self._learner = AutoBaselineLearner() if mode == "patient" else None
             self._calibration_skipped = 0
@@ -496,7 +498,6 @@ class SimulatorRuntime:
             self.detector.reset()
             self.detector.profile = self._base_profile
             self._mode = "normal"
-            self._current_location = self.settings.location
             self._phase = "normal"
             self._learner = None
             self._calibration_skipped = 0
@@ -597,7 +598,7 @@ class SimulatorRuntime:
         with self._condition:
             if self._case_result is not None or self._case_error is not None:
                 return self.snapshot()
-            if location is not None:
+            if location is not None and location.source in LIVE_LOCATION_SOURCES:
                 self._current_location = location
             self._last_hr = hr_bpm
             self._last_direct = direct_bpm is not None
@@ -952,16 +953,15 @@ class SimulatorRuntime:
                     else "dry-run; no phone call is made"
                 ),
                 "call_is_real": self._call_is_real(),
-                "location": {
-                    "lat": self._current_location.lat,
-                    "lon": self._current_location.lon,
-                    "source": self._current_location.source,
-                },
-                "fallback_location": {
-                    "lat": self.settings.location.lat,
-                    "lon": self.settings.location.lon,
-                    "source": self.settings.location.source,
-                },
+                "location": (
+                    {
+                        "lat": self._current_location.lat,
+                        "lon": self._current_location.lon,
+                        "source": self._current_location.source,
+                    }
+                    if self._current_location is not None
+                    else None
+                ),
                 "llm": self.assistant.status(),
                 # Default or a PPG-DaLiA subject: expected vs actual pulse (no subject details).
                 "person": self.personal.summary(self._last_hr),
@@ -1006,14 +1006,15 @@ class SimulatorRuntime:
             self._approved_on_phone = False
         try:
             # start the hospital search now, while the wearer countdown is running
-            if hasattr(self.finder, "prefetch"):
-                self.finder.prefetch(self._get_location())
+            location = self._get_location()
+            if location is not None and hasattr(self.finder, "prefetch"):
+                self.finder.prefetch(location)
             agent = EmergencyAgent(
                 self.finder,
                 self.sms,
                 self.caller,
                 self.interaction,
-                self.settings,
+                replace(self.settings, location=location),
                 test_mode=True,
                 assistant=self.assistant,
                 location_provider=self._get_location,
@@ -1082,7 +1083,7 @@ class SimulatorRuntime:
             return self._pending == "approval" and self._approval_round == round_number
 
         try:
-            request.publish(text, hospitals)
+            request.publish(text, hospitals, self._approval_location_text())
         except Exception as error:  # ntfy unreachable: let a person approve in the browser instead
             with self._condition:
                 if still_waiting():
@@ -1158,7 +1159,7 @@ class SimulatorRuntime:
     def _worker_running(self) -> bool:
         return self._agent_thread is not None and self._agent_thread.is_alive()
 
-    def _get_location(self) -> Location:
+    def _get_location(self) -> Location | None:
         with self._condition:
             return self._current_location
 
@@ -1171,11 +1172,22 @@ class SimulatorRuntime:
         save_consent(self.consent_path, share)
         return self.snapshot()
 
+    def _approval_location_text(self) -> str:
+        """The location line of the contact's ntfy approval request. ntfy topics are public, so
+        the map link goes there only with the wearer's consent (the checkbox on the page)."""
+        with self._condition:
+            location, share = self._current_location, self._share_location
+        if location is None:
+            return "Wearer's location: not available (location is turned off on the wearer's device)."
+        if not share:
+            return "Wearer's location: not shared (the wearer did not agree to send it)."
+        return location_line(location)
+
     def _shared_location_line(self) -> str | None:
         """The map line for the ntfy alert: the same position the hospital search uses, and only
         with the wearer's consent."""
         with self._condition:
-            if not self._share_location:
+            if not self._share_location or self._current_location is None:
                 return None
             return location_line(self._current_location)
 

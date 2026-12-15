@@ -19,6 +19,7 @@ from data_processing.synthetic import make_window
 
 START = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
 HERE = Location(32.5556, 35.8469, "simulated")
+GPS = Location(31.95221, 35.91048, "browser_gps")  # the page's live position
 
 
 class SettableEstimator:
@@ -49,7 +50,7 @@ def feed(runtime, estimator, steps, start=0):
         estimator.bpm = bpm
         for _ in range(0, seconds, 2):
             window = make_window(bpm, 0.01, seed=t, timestamp=(START + timedelta(seconds=t)).isoformat())
-            runtime.process_window(window)
+            runtime.process_window(window, GPS)
             t += 2
     return t
 

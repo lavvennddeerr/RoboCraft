@@ -8,6 +8,15 @@
 </head>
 <body>
   <main class="stage">
+    <!-- رابط إشعارات جهة الاتصال (ntfy): أعلى الصفحة، ليفتحه الحكّام على هاتفهم قبل التجربة -->
+    <aside id="ntfyPanel" class="ntfy-panel" hidden>
+      <span class="ntfy-title">🔔 لاستلام إشعارات الطوارئ من الرابط التالي:</span>
+      <div class="ntfy-row">
+        <a id="ntfyLink" class="ntfy-link" target="_blank" rel="noopener"></a>
+        <button id="ntfyCopy" class="ntfy-copy" type="button">نسخ</button>
+      </div>
+    </aside>
+
     <!-- الساعة الذكية -->
     <div class="watch-assembly" aria-label="Smartwatch Simulator">
       <!-- السوار العلوي -->
@@ -51,7 +60,7 @@
                   <span id="qualityBadge" class="pill pill-warning">بانتظار الحساسات</span>
                 </div>
                 <div id="decisionMessage" class="decision-message">بانتظار بيانات الحساسات</div>
-                <div id="locationSource" class="location-source">Fallback / Simulated location</div>
+                <div id="locationSource" class="location-source">جارٍ تحديد الموقع…</div>
               </div>
 
               <div class="home-actions">
@@ -80,9 +89,6 @@
                 <button id="btnCancelFalse" class="btn btn-ghost">إلغاء: قراءة خاطئة</button>
                 <button id="btnNeedHelp" class="btn btn-danger-outline">اطلب المساعدة الآن</button>
               </div>
-              <label class="response-label" for="wearerText">أو اكتب ردك:</label>
-              <textarea id="wearerText" maxlength="500" rows="2" placeholder="مثال: صعدت الدرج للتو، أو أشعر بدوار وضيق نفس"></textarea>
-              <button id="btnSubmitText" class="btn btn-ghost">إرسال الرد</button>
             </section>
 
             <!-- الشاشة 3: إشعار جهات الاتصال واختيار المستشفى -->
@@ -106,7 +112,7 @@
               <div id="callScriptBox" class="call-script"></div>
               <div id="callNote" class="prototype-note">محاكاة فقط: لم يتم إجراء مكالمة هاتفية.</div>
 
-              <button id="btnEndCall" class="btn btn-safe">إغلاق الحالة</button>
+              <button id="btnEndCall" class="btn btn-safe">العودة للمراقبة</button>
             </section>
 
             <!-- الشاشة 5: إعدادات حدود النبض -->
@@ -127,19 +133,11 @@
                 </div>
                 <div class="profile-row">
                   <span>الموقع:</span>
-                  <strong id="locationText">موقع تجريبي</strong>
+                  <strong id="locationText">جارٍ تحديد الموقع…</strong>
                 </div>
                 <div id="calibrationText" class="calibration-text">الوضع العادي</div>
               </div>
               <button id="btnBackHome" class="btn btn-ghost">رجوع للساعة</button>
-            </section>
-
-            <!-- خطوة الإعداد الأولية: تظهر عند فتح الصفحة ما دام إرسال الموقع غير مفعّل.
-                 تختفي تلقائياً أثناء أي حالة طوارئ، فلا تغطي التنبيه -->
-            <section id="setupStep" class="setup-step" hidden>
-              <div class="setup-title">تفعيل إرسال الموقع لجهة الاتصال عند الطوارئ؟</div>
-              <button id="setupEnable" class="btn btn-safe">فعّل الموقع</button>
-              <button id="setupSkip" class="btn btn-ghost">بدون موقع</button>
             </section>
 
             <!-- نقاط التنقل السفلية داخل الساعة -->

@@ -245,13 +245,19 @@ class EmergencyAgent:
         # Refresh the location after the wearer check-in; browser GPS may have changed.
         if self.location_provider is not None:
             ok, fresh = self._safely(self.location_provider)
-            if ok and isinstance(fresh, Location):
+            if ok and (fresh is None or isinstance(fresh, Location)):
                 case.settings = replace(case.settings, location=fresh)
 
     def _find_hospitals(self, case: "_Case", steps, note, retry: bool = False) -> None:
         case.state.searches += 1
-        ok, found = self._safely(lambda: self.finder.find(case.settings.location, limit=5))
         again = " (second search)" if retry else ""
+        if case.settings.location is None:
+            note(steps["find_hospitals"], "failed",
+                 "the wearer's location is not available, so no hospital can be searched" + again)
+            case.hospitals = []
+            case.state.hospitals_found = 0
+            return
+        ok, found = self._safely(lambda: self.finder.find(case.settings.location, limit=5))
         if not ok or not found:
             note(steps["find_hospitals"], "failed",
                  (found if not ok else "the map service returned no hospital") + again)

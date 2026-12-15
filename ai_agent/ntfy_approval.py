@@ -24,6 +24,13 @@ SERVER = "https://ntfy.sh"
 BUTTONS = 2  # ntfy allows three buttons: two hospitals and "do not call"
 POLL_SECONDS = 3
 MAX_CHOICES = 5  # hospitals offered on the phone, one notification (and one button) each
+ORDER_GAP_SECONDS = 1.1  # ntfy times are whole seconds; this keeps the notifications in order
+
+
+def _emergency_tag(hospital: Hospital) -> str:
+    return {True: ", emergency department", False: ", no emergency department"}.get(
+        hospital.emergency, ""
+    )
 
 
 def without_location(text: str) -> str:
@@ -65,9 +72,15 @@ class NtfyApprovalRequest:
     any of the hospitals found, not only the nearest. One more notification holds "Do not call".
     """
 
-    def __init__(self, topic: str, post: Callable = _post, get: Callable = _get) -> None:
+    def __init__(
+        self,
+        topic: str,
+        post: Callable = _post,
+        get: Callable = _get,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.topic = topic
-        self._post, self._get = post, get
+        self._post, self._get, self._sleep = post, get, sleep
         self._reply: str | None = None
         self._count = 0
 
@@ -75,29 +88,49 @@ class NtfyApprovalRequest:
     def url(self) -> str:
         return f"{SERVER}/{self.topic}"
 
-    def publish(self, summary: str, hospitals: list[Hospital]) -> None:
-        """Send the request. Raises ToolError if ntfy cannot be reached."""
+    def publish(self, summary: str, hospitals: list[Hospital], location_text: str = "") -> None:
+        """Send the request. Raises ToolError if ntfy cannot be reached.
+
+        location_text: the wearer's location line, written by the caller (a map link only with
+        the wearer's consent, otherwise why there is none). Coordinates in the summary itself are
+        always removed.
+        """
         self._reply = f"apex-reply-{secrets.token_hex(8)}"  # new each time: old buttons do nothing
         offered = hospitals[:MAX_CHOICES]
         self._count = len(offered)
-        # ntfy lists the newest message first: send the hospitals last-to-first, then the summary,
-        # so the phone shows the summary on top followed by hospital 1, 2, 3 ...
-        for number in reversed(range(len(offered))):
+        # ntfy lists the newest message first, but its times are whole seconds: messages sent in
+        # the same second can appear in any order. Send the hospitals last-to-first, then the
+        # summary, ORDER_GAP_SECONDS apart, so the phone shows the summary on top followed by
+        # hospital 1, 2, 3 ...
+        for position, number in enumerate(reversed(range(len(offered)))):
+            if position:
+                self._sleep(ORDER_GAP_SECONDS)
             hospital = offered[number]
-            tag = {True: ", emergency department", False: ", no emergency department"}.get(
-                hospital.emergency, ""
-            )
             _publish(
                 self._post, self.topic,
                 f"Hospital {number + 1}: {hospital.name}",
-                f"{hospital.distance_km} km from the wearer{tag}. Press Call to approve this hospital.",
-                [_reply_button(self._reply, f"Call hospital {number + 1}", str(number))],
+                f"{hospital.distance_km} km from the wearer{_emergency_tag(hospital)}.\n"
+                "Press ✓ Call to approve a call to THIS hospital.",
+                [_reply_button(self._reply, f"✓ Call hospital {number + 1}", str(number))],
             )
+        if offered:
+            self._sleep(ORDER_GAP_SECONDS)
+            listing = "\n".join(
+                f"{number}. {hospital.name} ({hospital.distance_km} km{_emergency_tag(hospital)})"
+                for number, hospital in enumerate(offered, start=1)
+            )
+            choose = (
+                f"\n\nNearest {len(offered)} hospitals:\n{listing}\n\n"
+                "Each hospital has its own notification under this one with a ✓ Call button. "
+                "Press ✓ on the one to call, or refuse here. Nothing is called without your answer."
+            )
+        else:
+            choose = "\n\nNo hospital was found nearby. Refuse here, or wait. Nothing is called."
+        location = f"\n{location_text}" if location_text else ""
         _publish(
             self._post, self.topic, "APPROVAL NEEDED: hospital call",
-            f"{without_location(summary)}\n\nChoose one of the {len(offered)} hospitals below, "
-            "or refuse here. Nothing is called without your answer.",
-            [_reply_button(self._reply, "Do not call", "no")],
+            f"{without_location(summary)}{location}{choose}",
+            [_reply_button(self._reply, "✗ Do not call", "no")],
         )
 
     def poll(self) -> int | str | None:

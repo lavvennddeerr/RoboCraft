@@ -105,9 +105,32 @@ class RuntimeConsentTests(unittest.TestCase):
             self.assertIsNone(sender.shared_location())  # not ticked: nothing added
             runtime.share_location(True)
             self.assertTrue(runtime.snapshot()["share_location"])
-            self.assertEqual(sender.shared_location(), location_line(CONFIGURED))  # configured position
+            # ticked, but no live position yet: no fixed position is ever used instead
+            self.assertIsNone(sender.shared_location())
+            self.assertIsNone(runtime.snapshot()["location"])
+            stamp = datetime.now(timezone.utc).isoformat()
+            runtime.process_window(make_window(72, 0.01, timestamp=stamp), BROWSER)
+            self.assertEqual(sender.shared_location(), location_line(BROWSER))
             runtime.share_location(False)
             self.assertIsNone(sender.shared_location())
+
+    def test_approval_request_location_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime, _ = self.runtime(folder)
+            self.assertIn("not available", runtime._approval_location_text())  # no GPS yet
+            stamp = datetime.now(timezone.utc).isoformat()
+            runtime.process_window(make_window(72, 0.01, timestamp=stamp), BROWSER)
+            self.assertIn("not shared", runtime._approval_location_text())  # GPS, no consent
+            runtime.share_location(True)
+            self.assertEqual(runtime._approval_location_text(), location_line(BROWSER))
+
+    def test_a_configured_or_simulated_position_is_never_used(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime, _ = self.runtime(folder)
+            stamp = datetime.now(timezone.utc).isoformat()
+            runtime.process_window(make_window(72, 0.01, timestamp=stamp), CONFIGURED)
+            self.assertIsNone(runtime._get_location())
+            self.assertNotIn("fallback_location", runtime.snapshot())
 
     def test_uses_the_same_position_as_the_hospital_search(self):
         with tempfile.TemporaryDirectory() as folder:
