@@ -761,7 +761,8 @@ rate.** They show that the rules behave as designed, not how often real emergenc
   activity labels from them; no model or file in this repository contains any of it.
 - **What is in the repository.** Only trained models and error numbers per subject number. No raw
   recordings, no signals, no subject details. The dataset and any cache made from it stay outside
-  the project folder (`*.npz` is ignored by git and Docker).
+  the project folder (`*.npz`, `*.pkl` and `PPG_FieldStudy/` are ignored by git; `*.npz` also by
+  Docker).
 - **No real people.** The simulator generates synthetic signals; "S1"–"S15" are dataset subject
   numbers, not users. No data of team members or anyone else was collected.
 - **Known gaps.** 15 adults in one study in Germany; S6's recording is shorter than the others
@@ -795,10 +796,14 @@ python -m ai_agent.simulator
 ```
 
 Open <http://127.0.0.1:8765> in a browser that supports geolocation. On startup, the page asks
-for location permission; the watch shows **Live GPS** when granted and **Fallback / Simulated**
-when location is denied, unavailable, or the page is not in a secure context. The backend's
-configured `LOCATION_LAT` / `LOCATION_LON` are used for fallback. Each sensor window sends the
-current location to the local backend, which uses it for hospital lookup and briefings.
+for location permission. The browser position is used when granted; when location is denied,
+unavailable, or the page is not in a secure context, the backend's configured `LOCATION_LAT` /
+`LOCATION_LON` are used (default: central Irbid, a public simulated position). Each sensor window
+sends the current location to the local backend, which uses it for hospital lookup and briefings.
+The watch shows the position in use (**Live GPS** or **Fallback / Simulated**, with its
+coordinates). The event log never stores the location. If the browser's location permission is
+allowed, the browser's real position is used; otherwise a fixed simulated position (central
+Irbid) is used.
 
 Choose **Normal** (عادي) or **Patient calibration** (button **معايرة على نبضك**: it learns the
 wearer's own resting range, as before). In patient mode,
@@ -891,7 +896,9 @@ Safety and current prototype limits:
   the latest events and the number of saved readings, with a **مسح السجل** button. It is for
   display only: the detector and the agent do not read it, and if the database fails the watch
   keeps working and the section shows the error. Only the last 20,000 rows are kept (about 11
-  hours of readings).
+  hours of readings). Identical events in a row (for example "recovery after exercise" on every
+  window while the pulse comes down) are all saved, but the section shows them as one line with
+  a count (×N).
 - Live browser coordinates are sent to the local bridge and to OpenStreetMap for hospital
   discovery. If location permission is unavailable, the configured simulated coordinates are used.
 - Optional LLM assistance can classify free-text responses, compose

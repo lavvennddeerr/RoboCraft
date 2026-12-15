@@ -1181,11 +1181,20 @@ function renderHistory(data) {
     `قراءات النبض المحفوظة: ${data.readings}` +
     (last && last.hr_bpm !== null ? ` • آخرها ${Math.round(last.hr_bpm)} BPM` : "") +
     (data.error ? ` • ${data.error}` : "");
+  // Identical events in a row (same kind and text, as older logs may hold) show as one line with
+  // a count; the newest one gives the time and pulse.
+  const groups = [];
   for (const event of data.events) {
+    const last = groups[groups.length - 1];
+    if (last && last.event.kind === event.kind && last.event.detail === event.detail) last.count += 1;
+    else groups.push({ event, count: 1 });
+  }
+  for (const { event, count } of groups) {
     const item = document.createElement("li");
     const time = new Date(event.time).toLocaleTimeString();
     const hr = event.hr_bpm === null ? "" : ` (${Math.round(event.hr_bpm)} BPM)`;
-    item.textContent = `${time} • ${HISTORY_NAMES[event.kind] || event.kind}${hr}: ${event.detail}`;
+    const times = count > 1 ? ` ×${count}` : "";
+    item.textContent = `${time} • ${HISTORY_NAMES[event.kind] || event.kind}${hr}: ${event.detail}${times}`;
     list.append(item);
   }
   if (!data.events.length) {

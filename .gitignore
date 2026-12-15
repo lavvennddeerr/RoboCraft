@@ -37,3 +37,8 @@ logs/
 # Local choices and history (never committed): the location consent choice and the event log
 logs/location_consent.json
 logs/history.sqlite3
+
+# PPG-DaLiA raw data and caches made from it (never committed)
+*.npz
+*.pkl
+PPG_FieldStudy/

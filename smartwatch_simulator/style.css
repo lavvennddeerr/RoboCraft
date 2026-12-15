@@ -943,3 +943,20 @@ body {
 .history-list li {
   margin: 2px 0;
 }
+
+/* «جرّب حالتك»: how it works, folded by default */
+.custom-how {
+  flex-basis: 100%;
+  text-align: center;
+}
+
+.custom-how summary {
+  cursor: pointer;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.custom-how .sim-disclaimer {
+  display: block;
+  margin-top: 4px;
+}
