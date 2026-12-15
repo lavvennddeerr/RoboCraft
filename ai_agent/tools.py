@@ -224,11 +224,16 @@ def _capital(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def build_sms(wearer: str, alert_text: str, time_text: str, location: Location, test: bool) -> str:
+def build_sms(wearer: str, alert_text: str, time_text: str, location: Location | None, test: bool) -> str:
     prefix = "TEST (prototype, not a real emergency): " if test else ""
+    place = (
+        f"Approximate location ({location.source}): {location.map_link()}"
+        if location is not None
+        else "Location: not available (the wearer's location is turned off)."
+    )
     return (
         f"{prefix}{_capital(wearer)}'s smartwatch detected: {alert_text} at {time_text}. "
-        f"They did not respond. Approximate location ({location.source}): {location.map_link()}"
+        f"They did not respond. {place}"
     )
 
 

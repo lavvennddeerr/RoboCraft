@@ -220,7 +220,7 @@ class TriageAssistant:
     def briefing(
         self,
         alert: AlertInfo,
-        location: Location,
+        location: Location | None,
         hospital: Hospital | None,
         audience: str,
         test_mode: bool = True,
@@ -289,8 +289,13 @@ class TriageAssistant:
             f"Detected heart rate: {alert.hr_bpm:.0f} BPM for {alert.seconds_abnormal:.0f} seconds. "
             f"Recent BPM trend: {timeline}. {baseline}\n"
             f"Wearer response: {wearer_status}.\n"
-            f"Location: {location.lat:.5f}, {location.lon:.5f} ({location.source}); "
-            f"{location.map_link()}\n{hospital_line}"
+            + (
+                f"Location: {location.lat:.5f}, {location.lon:.5f} ({location.source}); "
+                f"{location.map_link()}\n"
+                if location is not None
+                else "Location: not available (the wearer's location is turned off).\n"
+            )
+            + f"{hospital_line}"
         )
         if audience == "approval":
             text += "\nA human must approve or refuse before the call step."

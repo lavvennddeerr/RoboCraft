@@ -48,7 +48,7 @@ def prepare_environment() -> None:
 
 from ai_agent.history import EventLog  # noqa: E402
 from ai_agent.llm import TriageAssistant  # noqa: E402
-from ai_agent.models import Contact, Hospital  # noqa: E402
+from ai_agent.models import Contact, Hospital, Location  # noqa: E402
 from ai_agent.settings import Settings  # noqa: E402
 from ai_agent.simulator import SimulatorRuntime  # noqa: E402
 from ai_agent.tools import DryRunCaller, DryRunSmsSender  # noqa: E402
@@ -56,6 +56,8 @@ from data_processing.hr_estimator import HeartRateEstimator  # noqa: E402
 from data_processing.synthetic import make_window  # noqa: E402
 
 START = datetime(2026, 12, 15, 9, 0, tzinfo=timezone.utc)
+# The windows carry a made-up live position, as the page does with browser GPS (nothing is sent).
+TEST_GPS = Location(32.5556, 35.8469, "browser_gps")
 REST, WALK, EXERCISE = 0.01, 0.3, 0.6
 RESULTS = ROOT / "experiments" / "results"
 
@@ -188,7 +190,8 @@ def run(scenario: Scenario, estimator, assistant) -> dict:
                 bpm = part.bpm(offset) if callable(part.bpm) else part.bpm
                 window = make_window(0 if part.mode == "noise" else bpm, part.movement, seed=seed,
                                      timestamp=(START + timedelta(seconds=t)).isoformat())
-                snapshot = runtime.process_window(window, direct_bpm=bpm if part.mode == "direct" else None)
+                snapshot = runtime.process_window(window, TEST_GPS,
+                                                  direct_bpm=bpm if part.mode == "direct" else None)
                 wait(lambda: not judge_pending(runtime), 30)  # as on the page: the judge has time
                 readings.append(snapshot["hr_bpm"])
                 if snapshot["phase"] in ("processing", "wearer_check"):

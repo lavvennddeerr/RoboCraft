@@ -10,7 +10,7 @@ from pathlib import Path
 from ai_agent.detector import DetectorConfig, EmergencyDetector
 from ai_agent.live_tools import ContactAlertSender, TwilioVoiceAlert, spoken_alert
 from ai_agent.llm import LLMConfig, TriageAssistant
-from ai_agent.models import Contact, Hospital, ToolError
+from ai_agent.models import Contact, Hospital, Location, ToolError
 from ai_agent.ntfy_approval import NtfyApprovalRequest, without_location
 from ai_agent.settings import Settings
 from ai_agent.simulator import SimulatorRuntime, build_contact_channels
@@ -193,19 +193,39 @@ class VoiceAlertTests(unittest.TestCase):
 
 class NtfyApprovalRequestTests(unittest.TestCase):
     def test_one_notification_per_hospital_plus_summary(self):
-        posts = []
+        posts, gaps = [], []
         request = NtfyApprovalRequest(
-            "topic", post=lambda url, body, headers: posts.append(json.loads(body)) or b"{}"
+            "topic", post=lambda url, body, headers: posts.append(json.loads(body)) or b"{}",
+            sleep=gaps.append,
         )
-        request.publish(TEXT, HOSPITALS)
+        request.publish(TEXT, HOSPITALS, "Wearer's location: not available (location is turned off).")
         self.assertEqual(len(posts), 6)  # 5 hospitals (the maximum) + the summary
+        self.assertEqual(len(gaps), 5)  # one gap between each two, so ntfy keeps the order
         self.assertEqual(posts[0]["title"], "Hospital 5: Hospital 5")  # sent last-to-first
+        self.assertEqual(posts[0]["actions"][0]["body"], "4")
+        self.assertIn("✓", posts[0]["actions"][0]["label"])
         self.assertEqual(posts[-1]["actions"][0]["body"], "no")
         self.assertNotIn("31.95", posts[-1]["message"])
+        self.assertIn("Wearer's location: not available", posts[-1]["message"])
+        for number in range(1, 6):  # the summary itself lists the five nearest hospitals
+            self.assertIn(f"{number}. Hospital {number} (", posts[-1]["message"])
+        self.assertNotIn("Hospital 6", posts[-1]["message"])
+
+    def test_summary_without_hospitals_does_not_point_to_any(self):
+        posts = []
+        request = NtfyApprovalRequest(
+            "topic", post=lambda url, body, headers: posts.append(json.loads(body)) or b"{}",
+            sleep=lambda seconds: None,
+        )
+        request.publish(TEXT, [])
+        self.assertEqual(len(posts), 1)
+        self.assertIn("No hospital was found", posts[0]["message"])
 
     def test_poll_returns_the_chosen_hospital_index(self):
         reply_line = json.dumps({"event": "message", "message": "3"}).encode()
-        request = NtfyApprovalRequest("topic", post=lambda *a: b"{}", get=lambda url: reply_line)
+        request = NtfyApprovalRequest(
+            "topic", post=lambda *a: b"{}", get=lambda url: reply_line, sleep=lambda seconds: None
+        )
         self.assertIsNone(request.poll())  # nothing published yet
         request.publish(TEXT, HOSPITALS)
         self.assertEqual(request.poll(), 3)
@@ -224,10 +244,11 @@ class FakePhoneApproval:
         self.published, self.confirmed = [], []
         self.url = "https://ntfy.sh/test-topic"
 
-    def publish(self, summary, hospitals):
+    def publish(self, summary, hospitals, location_text=""):
         if self.fail_publish:
             raise ToolError("ntfy publish failed (URLError)")
         self.published.append((summary, list(hospitals)))
+        self.location_texts = getattr(self, "location_texts", []) + [location_text]
 
     def poll(self):
         return self.answer
@@ -287,7 +308,8 @@ class SimulatorPhoneApprovalTests(unittest.TestCase):
         for index in range(2):
             runtime.process_window(
                 make_window(150, 0.01, seed=index,
-                            timestamp=(start + timedelta(seconds=2 * index)).isoformat())
+                            timestamp=(start + timedelta(seconds=2 * index)).isoformat()),
+                Location(31.95221, 35.91048, "browser_gps"),  # the page's live GPS
             )
         self.wait_for(runtime, "wearer_check")
         runtime.respond_wearer("need_help")

@@ -10,6 +10,7 @@ const state = {
   geolocationActive: false,
   geoError: "",
   view: "home",
+  closeTimer: null,
   deadlineAt: null,
   resetting: false,
   answered: false,
@@ -83,17 +84,24 @@ const GEO_ERRORS = {
 
 function setLocation(location) {
   state.location = location;
-  const live = location.source === "browser_gps";
-  const sourceLabel = live
-    ? "Live GPS"
-    : `Fallback / Simulated${state.geoError ? ` (${state.geoError})` : ""}`;
+  const sourceLabel = "Live GPS";
   document.getElementById("locationSource").textContent =
     `${sourceLabel} • ${location.lat.toFixed(4)}, ${location.lon.toFixed(4)}`;
   document.getElementById("locationText").textContent =
     `${location.lat.toFixed(4)}, ${location.lon.toFixed(4)} (${sourceLabel})`;
 }
 
-function useFallbackLocation(error) {
+// No fixed fallback position: without the browser's location the agent cannot search for
+// hospitals, and the watch says so.
+function showNoLocation() {
+  state.location = null;
+  const reason = state.geoError ? ` (${state.geoError})` : "";
+  document.getElementById("locationSource").textContent =
+    `الموقع غير متاح${reason}: لا يمكن البحث عن مستشفيات`;
+  document.getElementById("locationText").textContent = `الموقع غير متاح${reason}`;
+}
+
+function useNoLocation(error) {
   const message =
     typeof error === "string"
       ? error
@@ -101,27 +109,26 @@ function useFallbackLocation(error) {
         ? GEO_ERRORS[error.code] || error.message
         : "";
   // A timeout or a temporarily unavailable position while GPS is already working is not a
-  // reason to jump to the simulated location: keep the last real fix, the watch keeps running.
+  // reason to drop the location: keep the last real fix, the watch keeps running.
   if (state.geolocationActive && error && error.code && error.code !== 1) {
     console.warn("Geolocation hiccup, keeping last GPS fix:", message);
     return;
   }
   state.geolocationActive = false;
   state.geoError = message;
-  console.warn("Geolocation fallback:", state.geoError, error);
+  console.warn("Geolocation unavailable:", state.geoError, error);
   if (state.geolocationWatchId !== null && navigator.geolocation) {
     navigator.geolocation.clearWatch(state.geolocationWatchId);
     state.geolocationWatchId = null;
   }
-  const fallback = state.snapshot && state.snapshot.fallback_location;
-  if (fallback) setLocation(fallback);
+  showNoLocation();
   if (error && error.code && error.code !== 1) setTimeout(startGeolocation, 15000);
 }
 
 function acceptBrowserPosition(position) {
   const coordinates = position.coords;
   if (!Number.isFinite(coordinates.latitude) || !Number.isFinite(coordinates.longitude)) {
-    useFallbackLocation("invalid coordinates received");
+    useNoLocation("invalid coordinates received");
     return;
   }
   state.geolocationActive = true;
@@ -135,27 +142,27 @@ function acceptBrowserPosition(position) {
     try {
       state.geolocationWatchId = navigator.geolocation.watchPosition(
         acceptBrowserPosition,
-        useFallbackLocation,
+        useNoLocation,
         { enableHighAccuracy: false, maximumAge: 30000, timeout: 30000 },
       );
     } catch {
-      useFallbackLocation("could not start location watching");
+      useNoLocation("could not start location watching");
     }
   }
 }
 
 function startGeolocation() {
   if (!navigator.geolocation) {
-    useFallbackLocation("geolocation not supported");
+    useNoLocation("geolocation not supported");
     return;
   }
   if (!window.isSecureContext) {
-    useFallbackLocation("open the page via 127.0.0.1 or localhost");
+    useNoLocation("open the page via 127.0.0.1 or localhost");
     return;
   }
   navigator.geolocation.getCurrentPosition(
     acceptBrowserPosition,
-    useFallbackLocation,
+    useNoLocation,
     { enableHighAccuracy: false, maximumAge: 30000, timeout: 20000 },
   );
 }
@@ -213,9 +220,9 @@ function applySnapshot(snapshot) {
   renderConsent(snapshot);
   if (snapshot.phase !== "wearer_check") state.answered = false;
 
-  if (!state.geolocationActive && snapshot.fallback_location) {
-    setLocation(snapshot.fallback_location);
-  } else if (snapshot.location && state.geolocationActive) {
+  if (!state.geolocationActive) {
+    showNoLocation();
+  } else if (state.location) {
     setLocation(state.location);
   }
   // The model is "enabled" while it answers; a job whose last answer was rejected is named,
@@ -322,12 +329,27 @@ function applySnapshot(snapshot) {
         result.call_script || "تم تسجيل اتصال تجريبي بعد الموافقة.";
       showView("call");
     } else {
+      const outcomeNames = {
+        not_approved: "رفضت جهة الاتصال الاتصال بالمستشفى",
+        approval_timeout: "لم تردّ جهة الاتصال في الوقت المحدد",
+        no_hospital_found: "لم يتم العثور على مستشفى قريب",
+        call_failed: "تعذّر إجراء المكالمة",
+      };
       elements.escalationStatus.textContent = "انتهى الإجراء";
-      elements.escalationDetail.textContent =
-        result ? `النتيجة: ${result.outcome}` : "لم يتم إنشاء نتيجة للحالة";
+      elements.escalationDetail.textContent = result
+        ? `${outcomeNames[result.outcome] || result.outcome} — العودة للقياس بعد لحظات`
+        : "لم يتم إنشاء نتيجة للحالة";
       elements.hospitalList.replaceChildren();
       renderedHospitalsKey = "";
       showView("escalation");
+      // No button on this screen: close the case by itself and resume normal measuring.
+      if (!state.closeTimer) {
+        state.closeTimer = setTimeout(() => {
+          state.closeTimer = null;
+          const phase = state.snapshot && state.snapshot.phase;
+          if (phase === "complete") closeCase();
+        }, 5000);
+      }
     }
   } else if (snapshot.phase === "error") {
     stopStream();
@@ -341,6 +363,7 @@ function applySnapshot(snapshot) {
   }
 
   renderContactPanel(snapshot);
+  renderNtfyPanel(snapshot);
   renderAgentPanel(snapshot.agent);
   renderContextPanel(snapshot.context);
   renderPerson(snapshot.person);
@@ -417,6 +440,30 @@ function personStatus(chosen) {
 
 document.getElementById("personSelect").addEventListener("change", (event) => {
   postJson("/api/person", { person: event.target.value }).catch(showError);
+});
+
+// The contact's ntfy page, shown big at the top so a judge can open it on their phone first.
+function renderNtfyPanel(snapshot) {
+  const panel = document.getElementById("ntfyPanel");
+  const url = snapshot.approval_url;
+  panel.hidden = !url;
+  if (!url) return;
+  const link = document.getElementById("ntfyLink");
+  if (link.href !== url) {
+    link.href = url;
+    link.textContent = url;
+  }
+}
+
+document.getElementById("ntfyCopy").addEventListener("click", async () => {
+  const button = document.getElementById("ntfyCopy");
+  try {
+    await navigator.clipboard.writeText(document.getElementById("ntfyLink").href);
+    button.textContent = "تم النسخ ✓";
+  } catch {
+    button.textContent = "انسخه يدوياً";
+  }
+  setTimeout(() => { button.textContent = "نسخ الرابط"; }, 2000);
 });
 
 function renderContactPanel(snapshot) {
@@ -817,7 +864,7 @@ function makeSensorWindow() {
     acc_x: vitals.ax.slice(),
     acc_y: vitals.ay.slice(),
     acc_z: vitals.az.slice(),
-    location: state.location || (state.snapshot && state.snapshot.fallback_location),
+    location: state.geolocationActive ? state.location : null,
     ...(vitals.direct ? { direct_bpm: vitals.direct } : {}),
   };
 }
@@ -999,24 +1046,6 @@ document.getElementById("btnCancelFalse").addEventListener("click", () =>
   answerWearer({ kind: "dismiss", reason: "false_reading" }, "home"));
 document.getElementById("btnNeedHelp").addEventListener("click", () =>
   answerWearer({ kind: "need_help" }, "processing"));
-document.getElementById("btnSubmitText").addEventListener("click", () => {
-  const input = document.getElementById("wearerText");
-  if (!input.value.trim()) return;
-  answerWearer({ kind: "text", text: input.value }, "processing");
-  input.value = "";
-});
-
-// typing extends the countdown: a person who is typing is clearly responsive
-let lastKeepAlive = 0;
-document.getElementById("wearerText").addEventListener("input", () => {
-  if (Date.now() - lastKeepAlive < 3000) return;
-  lastKeepAlive = Date.now();
-  fetch("/api/wearer-activity", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
-  }).catch(() => {});
-});
 
 document.getElementById("btnRefuseCall").addEventListener("click", () => {
   postJson("/api/hospital-approval", { approved: false }).catch(showError);
@@ -1114,14 +1143,10 @@ function drawPpgWave() {
 
 /* ---------------- consent to share the location with the contact ---------------- */
 
-// The server keeps the choice (a local file, the choice only). The box follows it. While it is
-// off, the setup step shows on the watch when the page opens; "بدون موقع" hides it until the
-// next page load. The step never covers an emergency.
+// The server keeps the choice (a local file, the choice only). The box under the scenario
+// buttons follows it; it is the only place to turn sharing on or off.
 const shareLocationBox = document.getElementById("shareLocation");
-const setupStep = document.getElementById("setupStep");
-const EMERGENCY_PHASES = ["processing", "wearer_check", "approval"];
 shareLocationBox.checked = false;
-state.setupSkipped = false;
 state.consentKnown = false;
 
 function sendShareLocation(share) {
@@ -1133,27 +1158,14 @@ function renderConsent(snapshot) {
   if (typeof snapshot.share_location !== "boolean") return;
   if (!state.consentChanging) shareLocationBox.checked = snapshot.share_location;
   state.consentKnown = true;
-  setupStep.hidden =
-    snapshot.share_location || state.setupSkipped || EMERGENCY_PHASES.includes(snapshot.phase);
 }
 
 shareLocationBox.addEventListener("change", async () => {
-  // turned off from the box: the step shows again next time the page opens, not right now
-  if (!shareLocationBox.checked) state.setupSkipped = true;
+  // turning it on asks the browser for the location permission (if it has not yet)
+  if (shareLocationBox.checked) startGeolocation();
   state.consentChanging = true;
   await sendShareLocation(shareLocationBox.checked);
   state.consentChanging = false;
-});
-document.getElementById("setupEnable").addEventListener("click", async () => {
-  setupStep.hidden = true;
-  startGeolocation(); // the browser asks for the location permission (if it has not yet)
-  state.consentChanging = true;
-  await sendShareLocation(true);
-  state.consentChanging = false;
-});
-document.getElementById("setupSkip").addEventListener("click", () => {
-  state.setupSkipped = true; // not saved: the step shows again next time
-  setupStep.hidden = true;
 });
 
 /* ---------------- event log (display only) ---------------- */

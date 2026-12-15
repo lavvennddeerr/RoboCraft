@@ -638,6 +638,48 @@ body {
   font-size: 12px;
 }
 
+.ntfy-panel {
+  max-width: 760px;
+  margin: 0 auto 10px;
+  padding: 12px 14px;
+  border: 2px solid var(--safe);
+  border-radius: 12px;
+  background: rgba(6, 78, 59, 0.45);
+  text-align: center;
+}
+
+.ntfy-panel[hidden] {
+  display: none;
+}
+
+.ntfy-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #a7f3d0;
+}
+
+.ntfy-hint {
+  margin: 6px 0 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.ntfy-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+
+.ntfy-link {
+  direction: ltr;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--accent);
+  word-break: break-all;
+}
+
 .backend-status.error {
   color: #fecaca;
   border-color: rgba(248, 113, 113, 0.6);
@@ -672,27 +714,6 @@ body {
   color: #a7f3d0;
   font-size: 9px;
   text-align: center;
-}
-
-.response-label {
-  color: var(--text-dim);
-  font-size: 10px;
-}
-
-#wearerText {
-  width: 100%;
-  resize: vertical;
-  border: 1px solid #334155;
-  border-radius: 9px;
-  padding: 6px 8px;
-  color: var(--text-main);
-  background: #0f172a;
-  font: inherit;
-  font-size: 10px;
-}
-
-#wearerText:focus {
-  outline: 1px solid var(--accent);
 }
 
 /* لوحة التحكيم */
@@ -887,33 +908,8 @@ body {
   margin-top: 8px;
 }
 
-/* خطوة الإعداد الأولية لإرسال الموقع (فوق شاشة الساعة) */
 .watch-screen {
   position: relative;
-}
-
-.setup-step {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 10px;
-  padding: 28px 22px;
-  border-radius: 38px;
-  background: var(--screen-bg);
-  text-align: center;
-}
-
-.setup-step[hidden] {
-  display: none;
-}
-
-.setup-title {
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.5;
 }
 
 /* سجل الأحداث (تحت الساعة، مغلق افتراضياً) */
