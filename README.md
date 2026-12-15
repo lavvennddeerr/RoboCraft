@@ -14,8 +14,12 @@ A smartwatch reads the wearer's pulse (PPG) and wrist movement (3-axis accelerom
 1. **Estimates the heart rate** from the raw signal with a machine-learning model, and checks the signal is clear enough to trust.
 2. **Decides if the pulse is dangerous for what the wearer is doing.** 150 BPM while exercising is normal; 150 BPM while sitting still is not. It can also learn the wearer's own resting range.
 3. **Asks the wearer first.** The watch shows a 30-second countdown: *I'm OK*, *I was exercising*, *wrong reading*, or *I need help*.
-4. **If there is no answer or help is requested,** an agent tells the emergency contact (SMS / ntfy), finds the 5 nearest hospitals (OpenStreetMap), and **asks the contact to approve** which hospital to call.
+4. **If there is no answer or help is requested,** an agent tells the emergency contact (SMS / ntfy), finds the 5 nearest hospitals to the wearer's **live location** (OpenStreetMap), and **asks the contact to approve** which hospital to call.
 5. **No hospital is ever called without a person's approval.** In this prototype the call is a dry run or goes to the team's test phone, never to a real hospital.
+
+**Location.** Only the browser's live location is used; there is no fixed fallback position. Without it, the watch shows
+*الموقع غير متاح*, no hospital is searched, and the contact is still told (with "location not available"). The map link is
+sent to the contact only if the wearer ticks *أوافق على إرسال موقعي لجهة الاتصال عند الطوارئ* on the page.
 
 An optional **local LLM** (runs on this computer only) writes the messages, reads the situation before the wearer is asked, and plans the agent's steps. The code sets the rules it must follow, and everything works without it.
 
@@ -48,7 +52,8 @@ python -m ai_agent.simulator
 macOS / Linux: use `python3 -m venv .venv` and `source .venv/bin/activate`.
 
 When the terminal prints `Simulator: http://127.0.0.1:8765`, the server is running. Leave the terminal open and go to
-**<http://127.0.0.1:8765>**. Stop it with `Ctrl+C`.
+**<http://127.0.0.1:8765>**. Allow location access when the browser asks (needed for the hospital search). Stop the
+server with `Ctrl+C`.
 
 - If PowerShell refuses `Activate.ps1`, run `Set-ExecutionPolicy -Scope Process Bypass` first.
 - Open the page as `127.0.0.1` or `localhost`, not by the computer's IP address.
@@ -87,13 +92,14 @@ Without a `.env` everything works, and nothing is sent. To set it up, copy the t
 |---|---|
 | `CONTACTS`, `WEARER_NAME` | Emergency contacts as `Name:+962790000000,...` |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `TEST_PHONE_NUMBER` | Real SMS to the contact |
-| `HOSPITAL_TEST_NUMBER` | After approval, a real call to the team phone that plays "the hospital" |
-| `SIMULATOR_ENABLE_NTFY`, `NTFY_TOPIC` | Approval on the contact's phone through ntfy.sh |
+| `HOSPITAL_TEST_NUMBER` | After approval, a real call to the team phone that plays "the hospital" (without it: dry run) |
+| `TWILIO_TRIAL_MODE` | `true` for a Twilio trial account (the call then plays Twilio's sample message) |
+| `SIMULATOR_ENABLE_NTFY`, `NTFY_TOPIC` | Alerts and approval on the contact's phone through ntfy.sh (`true` gives a new random topic each start) |
 | `COUNTDOWN_SECONDS`, `APPROVAL_SECONDS` | Time to answer (default 30 s) and to approve |
 | `PATIENT_REST_MIN_BPM`, `PATIENT_REST_MAX_BPM` | Resting limits (default 40–120 BPM) |
 
-Check the Twilio setup without sending anything: `python -m ai_agent.check_tools twilio`.
-Keep `.env` private and never commit it.
+Check the Twilio setup without sending anything: `python -m ai_agent.check_tools twilio` (every line should be `[ok]`).
+A Twilio trial calls and texts only numbers verified in the Twilio console. Keep `.env` private and never commit it.
 
 ### Run the tests
 
@@ -107,15 +113,21 @@ The tests need neither internet nor Ollama, and send nothing. The run ends with 
 
 ## Demo for the judges (about 3 minutes)
 
-1. Start the simulator and open <http://127.0.0.1:8765>. To receive the alerts on your own phone, put
-   `SIMULATOR_ENABLE_NTFY=true` in `.env` before starting. A green box at the top of the page then shows an
-   ntfy link: open it on your phone (any browser, or the free ntfy app) before the next steps.
+1. Put `SIMULATOR_ENABLE_NTFY=true` in `.env`, start the simulator, open <http://127.0.0.1:8765> and allow location.
+   A small box at the top of the page says **لاستلام إشعارات الطوارئ من الرابط التالي** with an ntfy link: open it
+   on your phone (any browser, or the free ntfy app) before the next steps.
 2. Press **وضع طبيعي (راحة)**. The watch shows a normal resting pulse.
 3. Press **نبض مرتفع مستمر أثناء الراحة**. After about 30–40 s the watch asks the wearer, with a 30 s countdown.
 4. Press **اطلب المساعدة الآن** (or let the countdown end).
 5. Watch the agent panel: the goal, the plan, and each decision with who made it (LLM, fixed plan, or code rules).
-6. Approve a hospital, or refuse: in the **contact phone** panel on the page, or with ntfy on the phone (one notification per hospital, each with a **✓ Call** button).
-7. Press **تمرين رياضي**. The pulse is just as high, but there is **no alert**, because the wearer is moving.
+6. On the phone: the **APPROVAL NEEDED** notification lists the 5 nearest hospitals and the wearer's location, with
+   **✗ Do not call**. Under it, one notification per hospital with a **✓ Call hospital N** button. (Without ntfy,
+   approve in the **contact phone** panel on the page.)
+7. After **✓ Call**, the watch shows the call; press **العودة للمراقبة**. After **✗ Do not call** (or no answer), the watch
+   shows why and goes back to monitoring by itself after 5 s.
+8. Press **تمرين رياضي**. The pulse is just as high, but there is **no alert**, because the wearer is moving.
+9. Optional: deny location in the browser and repeat steps 3–4. The watch shows **الموقع غير متاح**, no hospital
+   is searched, and the contact is still told.
 
 Press **إعادة ضبط** between cases. **جرّب حالتك** lets you type any pulse (30–220) and movement and run it through the whole system.
 
@@ -146,6 +158,8 @@ These are generated signals, not clinical data.
 - During heavy movement (walking, stairs) the signal is often unclear, so the watch shows "signal lost" rather than guess.
 - Trained on 15 adults from one study. It has not been tested on other people, watches or medical conditions.
 - A real hospital is never called.
+- On a computer, the browser's location comes from Wi-Fi / IP and can be off by hundreds of metres or more.
+- ntfy topics are public: anyone who knows the topic name can read it. Use a random topic for demos.
 
 **Data:** PPG-DaLiA (Reiss et al., 2019), UCI ML Repository, doi:10.24432/C53890, CC BY 4.0. Only trained models and error numbers are in this repository. It holds no raw recordings or personal data.
 
