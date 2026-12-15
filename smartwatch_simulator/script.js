@@ -459,11 +459,11 @@ document.getElementById("ntfyCopy").addEventListener("click", async () => {
   const button = document.getElementById("ntfyCopy");
   try {
     await navigator.clipboard.writeText(document.getElementById("ntfyLink").href);
-    button.textContent = "تم النسخ ✓";
+    button.textContent = "تم ✓";
   } catch {
     button.textContent = "انسخه يدوياً";
   }
-  setTimeout(() => { button.textContent = "نسخ الرابط"; }, 2000);
+  setTimeout(() => { button.textContent = "نسخ"; }, 2000);
 });
 
 function renderContactPanel(snapshot) {

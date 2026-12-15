@@ -8,6 +8,15 @@
 </head>
 <body>
   <main class="stage">
+    <!-- رابط إشعارات جهة الاتصال (ntfy): أعلى الصفحة، ليفتحه الحكّام على هاتفهم قبل التجربة -->
+    <aside id="ntfyPanel" class="ntfy-panel" hidden>
+      <span class="ntfy-title">🔔 لاستلام إشعارات الطوارئ من الرابط التالي:</span>
+      <div class="ntfy-row">
+        <a id="ntfyLink" class="ntfy-link" target="_blank" rel="noopener"></a>
+        <button id="ntfyCopy" class="ntfy-copy" type="button">نسخ</button>
+      </div>
+    </aside>
+
     <!-- الساعة الذكية -->
     <div class="watch-assembly" aria-label="Smartwatch Simulator">
       <!-- السوار العلوي -->
@@ -151,16 +160,6 @@
     </div>
 
     <div id="backendStatus" class="backend-status">جارٍ الاتصال بالوكيل المحلي...</div>
-
-    <!-- رابط إشعارات جهة الاتصال (ntfy): يفتحه الحكّام على هاتفهم قبل تجربة حالة خطر -->
-    <aside id="ntfyPanel" class="ntfy-panel" hidden>
-      <div class="ntfy-title">📱 جرّب بنفسك: إشعارات جهة الاتصال</div>
-      <p class="ntfy-hint">افتح هذا الرابط على هاتفك (أو في تطبيق ntfy) قبل تجربة حالة خطر. سيصلك التنبيه وطلب الموافقة على الاتصال بالمستشفى هناك.</p>
-      <div class="ntfy-row">
-        <a id="ntfyLink" class="ntfy-link" target="_blank" rel="noopener"></a>
-        <button id="ntfyCopy" class="btn btn-ghost btn-sm" type="button">نسخ الرابط</button>
-      </div>
-    </aside>
 
     <!-- سجل الأحداث المحلي (SQLite): للعرض فقط؛ بدون موقع أو مفاتيح أو اسم قناة ntfy -->
     <details id="historyPanel" class="history-panel">

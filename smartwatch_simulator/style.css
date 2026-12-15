@@ -639,12 +639,12 @@ body {
 }
 
 .ntfy-panel {
-  max-width: 760px;
-  margin: 0 auto 10px;
-  padding: 12px 14px;
-  border: 2px solid var(--safe);
-  border-radius: 12px;
-  background: rgba(6, 78, 59, 0.45);
+  width: min(420px, 100%);
+  padding: 10px 14px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 14px;
+  background: rgba(17, 23, 35, 0.85);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   text-align: center;
 }
 
@@ -653,31 +653,46 @@ body {
 }
 
 .ntfy-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: #a7f3d0;
-}
-
-.ntfy-hint {
-  margin: 6px 0 10px;
+  display: block;
   font-size: 12px;
   color: var(--text-dim);
 }
 
 .ntfy-row {
   display: flex;
-  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 .ntfy-link {
   direction: ltr;
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--accent);
+  text-decoration: none;
   word-break: break-all;
+}
+
+.ntfy-link:hover {
+  text-decoration: underline;
+}
+
+.ntfy-copy {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  color: var(--text-main);
+  background: #1e293b;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ntfy-copy:hover {
+  border-color: var(--accent);
 }
 
 .backend-status.error {
